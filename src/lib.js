@@ -123,6 +123,8 @@ const call = async (url, opt) => {
 };
 export const sb = {
   get: async (t,p="") => { const r=await call(`${SB_URL}/rest/v1/${t}?${p}`,{}); if(!r.ok) throw new Error(await r.text()); return r.json(); },
+  // Reads every row, one page at a time. A plain get returns at most 1000 rows and drops the rest without any warning.
+  getAll: async (t,p="") => { const out=[]; const sep=/(^|&)order=/.test(p)?"":"&order=id.asc"; for(let off=0;off<200000;){ const rows=await sb.get(t,`${p}${sep}&limit=1000&offset=${off}`); if(!rows.length) break; out.push(...rows); off+=rows.length; } return out; },
   post: async (t,d) => { const r=await call(`${SB_URL}/rest/v1/${t}`,{method:"POST",body:JSON.stringify(d)}); if(!r.ok) throw new Error(await r.text()); return r.json(); },
   // Insert without reading the row back (for tables a role may write but not read, e.g. attendants and the money log).
   postQuiet: async (t,d) => { const r=await call(`${SB_URL}/rest/v1/${t}`,{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify(d)}); if(!r.ok) throw new Error(await r.text()); },
@@ -131,10 +133,11 @@ export const sb = {
   del: async (t,id) => { const r=await call(`${SB_URL}/rest/v1/${t}?id=eq.${id}`,{method:"DELETE"}); if(!r.ok) throw new Error("Delete failed"); },
 };
 export const logAudit = async d => { try { await sb.postQuiet("karu_audit",d); } catch(e){ console.error(e); } };
-export const recordMoney = async rows => { try { await sb.postQuiet("karu_money", Array.isArray(rows)?rows:[rows]); } catch(e){ console.error("money:",e); } };
+// Throws when the entry is not saved, so a failed money entry is never silent.
+export const recordMoney = async rows => { await sb.postQuiet("karu_money", Array.isArray(rows)?rows:[rows]); };
 export const fetchBalances = async () => {
   try {
-    const rows = await sb.get("karu_money","select=account,amount");
+    const rows = await sb.getAll("karu_money","select=account,amount");
     const b = {cash:0,sacco:0,petty:0};
     rows.forEach(r=>{ b[r.account]=(b[r.account]||0)+Number(r.amount); });
     return {...b, hasData: rows.length>0};

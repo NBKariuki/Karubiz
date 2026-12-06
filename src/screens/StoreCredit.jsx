@@ -14,7 +14,6 @@ export function StoreCredit({user,onBack}){
   return (
     <div>
       <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:14}}><button className="btn-g" onClick={onBack} style={{fontSize:13}}>Back</button><div style={{fontSize:15,fontWeight:600}}>Store Credit</div></div>
-      <div style={{fontSize:12,color:"#8899AA",marginBottom:12,lineHeight:1.5}}>Customers holding credit from over-payments. Tap one to start a sale — their credit is applied first, they pay only the difference.</div>
       <div className="stat" style={{marginBottom:14}}><div className="stat-n" style={{color:"#E8A45B"}}>{fmtK(totalOut)}</div><div className="stat-l">Total credit outstanding</div></div>
       {loading?<div style={{color:"#8A97A8",textAlign:"center",padding:"20px 0"}}>Loading...</div>:holders.length===0?<div style={{color:"#8A97A8",textAlign:"center",padding:"20px 0"}}>No outstanding credit.</div>:holders.map((c,i)=>(
         <div key={i} className="card">

@@ -287,7 +287,7 @@ export function SaleTab({user,onMoney}){
       <div style={{background:"#0A1128",border:"1px solid rgba(232,164,91,0.3)",borderRadius:8,padding:12,marginBottom:14,fontSize:14,color:"#8899AA"}}>
         <div style={{marginBottom:4}}><strong style={{color:"#E8E2D4"}}>{exchSale.customer_name}</strong> · {exchSale.receipt_no}</div>
         <div>Originally: {(exchSale.items||[]).map(i=>`${i.name} x${i.qty}`).join(", ")}</div>
-        <div style={{marginTop:4}}>Paid so far: <span style={{color:"#4CAF50"}}>{fmtK(Number(exchSale.amount_paid!=null?exchSale.amount_paid:exchSale.total))}</span>. Money paid is not refunded — any excess becomes store credit.</div>
+        <div style={{marginTop:4}}>Paid so far: <span style={{color:"#4CAF50"}}>{fmtK(Number(exchSale.amount_paid!=null?exchSale.amount_paid:exchSale.total))}</span></div>
       </div>
       <div className="field"><label>New items</label>
         {exchItems.map(it=>(
@@ -505,7 +505,6 @@ export function SaleTab({user,onMoney}){
                   {!can(user,"adjust")?null:!showAdj?<button onClick={()=>setShowAdj(true)} style={{background:"none",border:"1px dashed #24365C",borderRadius:6,color:"#8A97A8",fontSize:14,padding:"7px 12px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif",marginBottom:12,width:"100%"}}>+ Price adjustment</button>:(
                     <div className="field" style={{background:"rgba(232,164,91,0.06)",border:"1px solid rgba(232,164,91,0.25)",borderRadius:8,padding:10}}>
                       <label>Price adjustment (KSh)</label>
-                      <div style={{fontSize:13,color:"#8A97A8",marginBottom:6}}>Negative to knock off (goodwill), positive to add. Changes the sale total so the balance settles correctly.</div>
                       <input type="number" value={addPayAdj} onChange={e=>setAddPayAdj(e.target.value)} placeholder="e.g. -100"/>
                     </div>
                   )}
@@ -542,18 +541,17 @@ export function SaleTab({user,onMoney}){
               {step===1&&(<>
                 <div style={{fontSize:18,fontWeight:600,color:"#FFFFFF",marginBottom:14}}>Customer</div>
                 <div style={{background:"transparent",border:"1px dashed #2E4472",borderRadius:8,padding:10,marginBottom:14}}>
-                  <div style={{fontSize:13,color:"#8899AA",marginBottom:6}}>Paste the M-Pesa or bank SMS to auto-fill (optional)</div>
+                  <div style={{fontSize:13,color:"#8899AA",marginBottom:6}}>M-Pesa or bank SMS (optional)</div>
                   <textarea value={sms} onChange={e=>handleSms(e.target.value)} placeholder="Paste SMS here..." style={{width:"100%",background:"transparent",border:"none",borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"9px 2px",color:"#E8E2D4",fontSize:15,resize:"none",minHeight:52,fontFamily:"'DM Sans',sans-serif"}}/>
                   {parsed&&(parsed.code||parsed.amount>0)&&<div style={{fontSize:14,color:"#4CAF50",marginTop:4}}>{parsed.type==="sacco"?"Bank":"M-Pesa"} · {parsed.code||"no ref"} · {fmtK(parsed.amount)} · {parsed.name||(parsed.sender?`from ${parsed.sender}`:"no name")}</div>}
                   {smsWarn&&<div style={{fontSize:13,fontWeight:600,color:/already used/.test(smsWarn)?"#E85B5B":"#F5C000",marginTop:4}}>{smsWarn}</div>}
                 </div>
                 <div className="field"><label>Customer name</label><input required value={cName} onChange={e=>setCName(e.target.value)} placeholder="Full name" autoFocus/></div>
                 <div className="field"><label>Phone (optional)</label><input value={cPhone} onChange={e=>setCPhone(e.target.value)} onBlur={e=>checkCredit(e.target.value)} placeholder="07XX XXX XXX" type="tel"/></div>
-                {custCredit>0&&<div style={{background:"rgba(76,175,80,0.08)",border:"1px solid rgba(76,175,80,0.3)",borderRadius:8,padding:10,fontSize:14,color:"#4CAF50"}}>This customer holds {fmtK(custCredit)} store credit. It will be offered at payment.</div>}
+                {custCredit>0&&<div style={{background:"rgba(76,175,80,0.08)",border:"1px solid rgba(76,175,80,0.3)",borderRadius:8,padding:10,fontSize:14,color:"#4CAF50"}}>Store credit: {fmtK(custCredit)}</div>}
               </>)}
               {step===2&&(<>
                 <div style={{fontSize:18,fontWeight:600,color:"#FFFFFF",marginBottom:4}}>Items</div>
-                <div style={{fontSize:14,color:"#8899AA",marginBottom:14}}>Search for a product by name or keyword.</div>
                 {items.map(i=>(
                   <div key={i.id} style={{borderBottom:"1px solid #1A2A4A",padding:"6px 0 14px",marginBottom:12}}>
                     <div style={{display:"grid",gridTemplateColumns:"1fr 28px",gap:6,marginBottom:7}}>
@@ -616,7 +614,6 @@ export function SaleTab({user,onMoney}){
               <div onClick={()=>{ if(!saving) setConfirmSale(false); }} style={{position:"fixed",inset:0,background:"rgba(5,10,31,0.88)",zIndex:300,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
                 <div onClick={e=>e.stopPropagation()} style={{background:"#0A1128",border:"1px solid #2E4472",borderTop:"3px solid #F5C000",borderRadius:12,width:"100%",maxWidth:420,maxHeight:"90vh",overflowY:"auto",padding:18}}>
                   <div style={{fontSize:18,fontWeight:600,color:"#FFFFFF",marginBottom:2}}>Confirm sale</div>
-                  <div style={{fontSize:14,color:"#8A97A8",marginBottom:12}}>Check everything before recording. Stock and money update when you confirm.</div>
                   <div style={{fontSize:16,fontWeight:600,marginBottom:6}}>{cName}{cPhone?<span style={{color:"#8A97A8",fontWeight:400}}> · {cPhone}</span>:null}</div>
                   <div style={{borderTop:"1px solid #1A2A4A",borderBottom:"1px solid #1A2A4A",padding:"6px 0",marginBottom:8}}>
                     {validItems.map(i=><div key={i.id} style={{display:"flex",justifyContent:"space-between",fontSize:15,padding:"3px 0"}}><span>{i.name} x{i.qty}</span><span>{lineSavedUI(i)>0&&<span style={{textDecoration:"line-through",marginRight:6,color:"#5B6B85"}}>{fmtK(Number(i.qty)*Number(i.quote))}</span>}{fmtK(Number(i.qty)*Number(i.price))}</span></div>)}

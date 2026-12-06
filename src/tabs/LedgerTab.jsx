@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { BIZ, EXP_CATS, EXP_LEGACY, PARTNERS, bizPhones, can, firstName, fmtK, isDirect, logAudit, makeAvgCost, partnerKey, recordMoney, saleCost, sb, shareOf, sumDirect, todayStr } from "../lib";
+import { BIZ, EXP_CATS, EXP_LEGACY, PARTNERS, bizPhones, can, firstName, fmtK, isDirect, logAudit, makeAvgCost, partnerKey, errMsg, recordMoney, saleCost, sb, shareOf, sumDirect, todayStr } from "../lib";
 import { LoansTab } from "../tabs/LoansTab";
 import { ActBox } from "../screens/ActBox";
 import { Whobar } from "../screens/Whobar";
@@ -22,16 +22,17 @@ export function LedgerTab({user,onMoney,bal,onChange}){
   const [amt,setAmt]=useState(""); const [who,setWho]=useState(user.full_name); const [dir,setDir]=useState("in"); const [acc,setAcc]=useState("sacco");
   const [inKind,setInKind]=useState("loan");
   const [pcNote,setPcNote]=useState(""); const [pcCat,setPcCat]=useState("Transport"); const [pcFrom,setPcFrom]=useState("cash");
+  const [incAcct,setIncAcct]=useState("sacco"); const [incNote,setIncNote]=useState(""); const [undoing,setUndoing]=useState(null);
   const [recAcct,setRecAcct]=useState("sacco"); const [recActual,setRecActual]=useState(""); const [recReason,setRecReason]=useState("");
 
   const [pl,setPl]=useState({sales:[],stock:[],expenses:[],losses:[]});
   const load=async()=>{ setLoading(true); try{
     const [m,sales,stock,expenses,losses]=await Promise.all([
-      sb.get("karu_money","select=*&order=created_at.desc"),
-      sb.get("karu_sales","select=*&voided=eq.false"),
-      sb.get("karu_stock","select=*"),
-      sb.get("karu_expenses","select=*"),
-      sb.get("karu_losses","select=*").catch(()=>[])
+      sb.getAll("karu_money","select=*&order=created_at.desc"),
+      sb.getAll("karu_sales","select=*&voided=eq.false"),
+      sb.getAll("karu_stock","select=*"),
+      sb.getAll("karu_expenses","select=*"),
+      sb.getAll("karu_losses","select=*").catch(()=>[])
     ]);
     setRows(m); setPl({sales,stock,expenses,losses});
   }catch(e){console.error(e);} setLoading(false); };
@@ -62,21 +63,18 @@ export function LedgerTab({user,onMoney,bal,onChange}){
   const liquidProfitPortion=Math.max(0,Math.min(netProfitAll,liquidAll));
   const liquidCapitalPortion=liquidAll-liquidProfitPortion;
 
-  // Balance check: sum of all money rows for real accounts should equal displayed balances
-  const sumFor=a=>rows.filter(r=>r.account===a).reduce((s,r)=>s+Number(r.amount),0);
-  const checkOK = Math.abs(sumFor("cash")-(bal.cash||0))<1 && Math.abs(sumFor("sacco")-(bal.sacco||0))<1 && Math.abs(sumFor("petty")-(bal.petty||0))<1;
 
   const PETTY_CATS=["Transport","Airtime","Refreshments","Cleaning","Supplies","Other"];
 
   // ── Actions ──
-  const rb=()=>{setAmt("");setAct(null);setPcNote("");setRecActual("");setRecReason("");};
-  const doBank=async()=>{ const a=Number(amt); if(!a)return; setSaving(true);
+  const rb=()=>{setAmt("");setAct(null);setPcNote("");setRecActual("");setRecReason("");setIncNote("");};
+  const _doBank=async()=>{ const a=Number(amt); if(!a)return; setSaving(true);
     await recordMoney([{account:"cash",amount:-a,type:"bank",description:"Banked cash",date:todayStr(),recorded_by:who},{account:"sacco",amount:a,type:"bank",description:"Banked cash",date:todayStr(),recorded_by:who}]);
     setSaving(false); rb(); refreshAll(); };
-  const doWithdraw=async()=>{ const a=Number(amt); if(!a)return; setSaving(true);
+  const _doWithdraw=async()=>{ const a=Number(amt); if(!a)return; setSaving(true);
     await recordMoney([{account:"sacco",amount:-a,type:"withdraw",description:"Withdrew to cash",date:todayStr(),recorded_by:who},{account:"cash",amount:a,type:"withdraw",description:"Withdrew to cash",date:todayStr(),recorded_by:who}]);
     setSaving(false); rb(); refreshAll(); };
-  const doPartner=async()=>{ const a=Number(amt); if(!a||a<=0)return;
+  const _doPartner=async()=>{ const a=Number(amt); if(!a||a<=0)return;
     const short=who.split(" ")[0]; const sk=short.toLowerCase();
     const owedNow=Number(bal["owed_"+sk]||0);
     if(dir==="in"){
@@ -117,21 +115,31 @@ export function LedgerTab({user,onMoney,bal,onChange}){
       setSaving(false); rb(); refreshAll();
     }
   };
-  const doAllocatePetty=async()=>{ const a=Number(amt); if(!a)return; setSaving(true);
+  const _doAllocatePetty=async()=>{ const a=Number(amt); if(!a)return; setSaving(true);
     // Just move money into the petty pocket. It is NOT an expense yet — the actual spends are the expenses.
     await recordMoney([{account:pcFrom,amount:-a,type:"petty_allocate",description:"Petty cash top-up",date:todayStr(),recorded_by:who},{account:"petty",amount:a,type:"petty_allocate",description:"Petty cash top-up",date:todayStr(),recorded_by:who}]);
     setSaving(false); rb(); refreshAll(); };
-  const doPettySpend=async()=>{ const a=Number(amt); if(!a)return; if(!pcNote.trim()){alert("Add a note.");return;} setSaving(true);
+  const _doPettySpend=async()=>{ const a=Number(amt); if(!a)return; if(!pcNote.trim()){alert("Add a note.");return;} setSaving(true);
     await recordMoney({account:"petty",amount:-a,type:"petty_spend",description:`${pcCat}: ${pcNote}`,date:todayStr(),recorded_by:who});
     // The spend is the real expense — record it so it appears in the Expenses tab, tagged as petty.
     await sb.post("karu_expenses",{date:todayStr(),category:"Petty cash",description:`${pcCat}: ${pcNote}`,amount:a,recorded_by:who,paid_from:"petty"});
     setSaving(false); rb(); refreshAll(); };
-  const doReconcile=async()=>{ const cur=recAcct==="cash"?bal.cash:recAcct==="petty"?bal.petty:bal.sacco; const diff=Number(recActual)-cur;
+  const _doReconcile=async()=>{ const cur=recAcct==="cash"?bal.cash:recAcct==="petty"?bal.petty:bal.sacco; const diff=Number(recActual)-cur;
     if(recActual===""){alert("Enter actual balance.");return;} if(diff===0){alert("No difference.");return;} if(!recReason.trim()){alert("Reason required.");return;}
     setSaving(true);
     await recordMoney({account:recAcct,amount:diff,type:"reconciliation",description:`Reconciliation: ${recReason}`,date:todayStr(),recorded_by:user.full_name});
     await logAudit({trip_no:null,record_id:null,action:"reconcile",field_changed:recAcct.toUpperCase(),old_value:String(Math.round(cur)),new_value:String(Math.round(Number(recActual))),reason:recReason,changed_by:user.full_name});
     setSaving(false); rb(); refreshAll(); };
+  const _doIncome=async()=>{ const a=Number(amt); if(!a||a<=0){alert("Enter an amount.");return;} if(!incNote.trim()){alert("Say what it is.");return;} setSaving(true);
+    await recordMoney({account:incAcct,amount:a,type:"income",description:`Income: ${incNote.trim()}`,date:todayStr(),recorded_by:who});
+    setSaving(false); rb(); refreshAll(); };
+  const safe=fn=>async(...a)=>{ try{ await fn(...a); }catch(e){ setSaving(false); alert("Not saved. "+errMsg(e)); } };
+  const doBank=safe(_doBank), doWithdraw=safe(_doWithdraw), doPartner=safe(_doPartner), doAllocatePetty=safe(_doAllocatePetty), doPettySpend=safe(_doPettySpend), doReconcile=safe(_doReconcile), doIncome=safe(_doIncome);
+  const undo=async(r)=>{ if(!confirm(`Undo "${r.description||r.type}"? Opposite entries are added. Nothing is deleted.`)) return; setUndoing(r.id);
+    try{ await sb.rpc("karu_money_undo",{p:{id:r.id,by:user.full_name}}); await refreshAll(); }
+    catch(e){ alert(/Could not find the function|PGRST202/.test(e.message)?"Update needed: run KARU_MONEY_FIXES_V1.sql in Supabase.":"Not undone. "+errMsg(e)); }
+    setUndoing(null); };
+  const undoable=r=>!r.reversed&&["bank","withdraw","petty_allocate","reconciliation","income"].includes(r.type);
 
   // ── Per-sale cost lookup (for splitting sale rows into capital + profit) ──
   const stockCostByName={};
@@ -169,7 +177,6 @@ export function LedgerTab({user,onMoney,bal,onChange}){
         <div className="stat" style={{padding:"10px 8px"}}><div style={{fontSize:15,fontWeight:700,color:"#FFFFFF"}}>{fmtK(bal.sacco||0)}</div><div className="stat-l">Bank</div></div>
         <div className="stat" style={{padding:"10px 8px"}}><div style={{fontSize:15,fontWeight:700,color:"#FFFFFF"}}>{fmtK(bal.petty||0)}</div><div className="stat-l">Petty</div></div>
       </div>
-      {!checkOK&&<div style={{fontSize:14,marginBottom:12,color:"#E85B5B"}}>⚠ Balance mismatch. Review the register.</div>}
 
       {/* Sub-tabs */}
       <div style={{display:"flex",gap:6,marginBottom:14,overflowX:"auto",paddingBottom:2}}>
@@ -182,8 +189,8 @@ export function LedgerTab({user,onMoney,bal,onChange}){
         <div>
           {!act&&<div>
             <div>
-              {[["bank","🏦","Deposit cash into Bank","Move cash from the till into the bank account"],["withdraw","💵","Withdraw from Bank to cash","Take money out of the bank into cash"],["partner","🤝","Partner money in or out","Loans, capital and withdrawals by a partner"],["allocate","👛","Top up petty cash","Move money into the petty cash pocket"],["reconcile","⚖️","Reconcile a balance","Fix a balance after counting what is really there"]].map(([id,ic,ti,de])=>(
-                <button key={id} className="act-row" onClick={()=>setAct(id)}><span className="act-ic">{ic}</span><span style={{flex:1,minWidth:0}}><span style={{display:"block",fontSize:16,fontWeight:600}}>{ti}</span><span style={{display:"block",fontSize:14,color:"#A9B5C6",marginTop:2}}>{de}</span></span><span className="chev"/></button>
+              {[["bank","🏦","Deposit cash into Bank"],["withdraw","💵","Withdraw from Bank to cash"],["partner","🤝","Partner money in or out"],["allocate","👛","Top up petty cash"],["income","➕","Other income"],["reconcile","⚖️","Reconcile a balance"]].map(([id,ic,ti])=>(
+                <button key={id} className="act-row" onClick={()=>setAct(id)}><span className="act-ic">{ic}</span><span style={{flex:1,minWidth:0}}><span style={{display:"block",fontSize:16,fontWeight:600}}>{ti}</span></span><span className="chev"/></button>
               ))}
             </div>
           </div>}
@@ -194,7 +201,7 @@ export function LedgerTab({user,onMoney,bal,onChange}){
             <div className="tog" style={{marginBottom:8}}><button className={`tog-btn${dir==="in"?" on":""}`} onClick={()=>setDir("in")}>Puts in</button><button className={`tog-btn${dir==="out"?" on":""}`} onClick={()=>setDir("out")}>Takes out</button></div>
             {dir==="in"&&<div style={{marginBottom:8}}>
               <div className="tog" style={{marginBottom:6}}><button className={`tog-btn${inKind==="loan"?" on":""}`} onClick={()=>setInKind("loan")}>Loan (repayable)</button><button className={`tog-btn${inKind==="capital"?" on":""}`} onClick={()=>setInKind("capital")}>Capital / gift</button></div>
-              <div style={{fontSize:13,color:"#8A97A8"}}>{inKind==="loan"?"Business will owe this back to "+who.split(" ")[0]+".":"Added to "+who.split(" ")[0]+"'s capital. Not repayable."}</div>
+              
             </div>}
             {dir==="out"&&<div style={{fontSize:13,color:"#8A97A8",marginBottom:8,background:"transparent",border:"1px solid #2E4472",borderRadius:8,padding:"8px 10px",lineHeight:1.5}}>
               {who.split(" ")[0]} is owed {fmtK(owedNow)}, has drawn {fmtK(drawnNow)} so far. Profit share ~{fmtK(share)}.
@@ -203,13 +210,14 @@ export function LedgerTab({user,onMoney,bal,onChange}){
             <div className="tog" style={{marginBottom:8}}>{ACCTS.map(([id,l])=><button key={id} className={`tog-btn${acc===id?" on":""}`} onClick={()=>setAcc(id)}>{l}</button>)}</div>
             <input required type="number" value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (KSh)" className="lg-in"/><Confirm on={doPartner} off={rb} saving={saving}/></ActBox>);
           })()}
-          {act==="allocate"&&<ActBox title="Top up petty cash"><div style={{fontSize:13,color:"#8899AA",marginBottom:8}}>Moves money into petty cash and records it as a Petty cash expense in reports.</div>
+          {act==="allocate"&&<ActBox title="Top up petty cash">
             <div className="tog" style={{marginBottom:8}}><button className={`tog-btn${pcFrom==="cash"?" on":""}`} onClick={()=>setPcFrom("cash")}>From Cash</button><button className={`tog-btn${pcFrom==="sacco"?" on":""}`} onClick={()=>setPcFrom("sacco")}>From Bank</button></div>
             <input required type="number" value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (KSh)" autoFocus className="lg-in"/><Whobar who={who} setWho={setWho}/><Confirm on={doAllocatePetty} off={rb} saving={saving}/></ActBox>}
           {act==="spend"&&<ActBox title="Record petty spend"><div style={{fontSize:13,color:"#8899AA",marginBottom:8}}>Petty cash balance: {fmtK(bal.petty||0)}</div>
             <div className="tog" style={{marginBottom:8,flexWrap:"wrap"}}>{PETTY_CATS.map(c=><button key={c} className={`tog-btn${pcCat===c?" on":""}`} onClick={()=>setPcCat(c)} style={{fontSize:13,flex:"none",padding:"6px 10px"}}>{c}</button>)}</div>
             <input required value={pcNote} onChange={e=>setPcNote(e.target.value)} placeholder="What for? e.g. matatu to Kiambu" className="lg-in"/>
             <input required type="number" value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (KSh)" className="lg-in"/><Whobar who={who} setWho={setWho}/><Confirm on={doPettySpend} off={rb} saving={saving}/></ActBox>}
+          {act==="income"&&<ActBox title="Other income"><div className="tog" style={{marginBottom:8}}>{ACCTS.slice(0,2).map(([id,l])=><button key={id} className={`tog-btn${incAcct===id?" on":""}`} onClick={()=>setIncAcct(id)}>{l}</button>)}</div><input required type="number" value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (KSh)" autoFocus className="lg-in"/><input value={incNote} onChange={e=>setIncNote(e.target.value)} placeholder="What is it? e.g. bank interest" className="lg-in"/><Whobar who={who} setWho={setWho}/><Confirm on={doIncome} off={rb} saving={saving}/></ActBox>}
           {act==="reconcile"&&<ActBox title="Reconcile a balance"><div className="tog" style={{marginBottom:8}}>{ACCTS.map(([id,l])=><button key={id} className={`tog-btn${recAcct===id?" on":""}`} onClick={()=>setRecAcct(id)}>{l}</button>)}</div>
             <div style={{fontSize:14,color:"#8899AA",marginBottom:8}}>App shows: {fmtK(recAcct==="cash"?bal.cash:recAcct==="petty"?bal.petty:bal.sacco)}</div>
             <input required type="number" step="0.01" value={recActual} onChange={e=>setRecActual(e.target.value)} placeholder="Actual balance (KSh)" autoFocus className="lg-in"/>
@@ -238,11 +246,11 @@ export function LedgerTab({user,onMoney,bal,onChange}){
             const regRow=(r)=>{ const isSale=r.type==="sale"&&r.ref; const sp=isSale?saleSplit(r.ref):null; return (
               <div key={r.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 0",borderBottom:"1px solid #101B36"}}>
                 <div style={{flex:1,minWidth:0,paddingRight:8}}>
-                  <div style={{fontSize:14,fontWeight:500,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{r.description||r.type}</div>
+                  <div style={{fontSize:14,fontWeight:500,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",textDecoration:r.reversed?"line-through":"none",opacity:r.reversed?0.5:1}}>{r.description||r.type}</div>
                   <div style={{fontSize:12,color:"#8A97A8"}}>{acctLabel(r.account)} · {r.recorded_by?.split(" ")[0]||""}</div>
                   {sp&&sp.cost>0&&<div style={{fontSize:12,color:"#8A97A8",marginTop:1}}>capital {fmtK(sp.cost)} · profit <span style={{color:"#4CAF50"}}>{fmtK(Math.max(0,Number(r.amount)-sp.cost))}</span></div>}
                 </div>
-                <div style={{fontSize:14,fontWeight:600,color:Number(r.amount)>=0?"#4CAF50":"#E85B5B",whiteSpace:"nowrap"}}>{Number(r.amount)>=0?"+":""}{Math.round(Number(r.amount)).toLocaleString()}</div>
+                <div style={{display:"flex",alignItems:"center",gap:8}}>{undoable(r)&&<button onClick={()=>undo(r)} disabled={undoing===r.id} style={{background:"none",border:"1px solid #5B73A3",borderRadius:100,color:"#AEB9C7",fontSize:12,padding:"3px 10px",cursor:"pointer",fontFamily:"inherit"}}>{undoing===r.id?"...":"Undo"}</button>}<div style={{fontSize:14,fontWeight:600,color:Number(r.amount)>=0?"#4CAF50":"#E85B5B",whiteSpace:"nowrap",opacity:r.reversed?0.5:1}}>{Number(r.amount)>=0?"+":""}{Math.round(Number(r.amount)).toLocaleString()}</div></div>
               </div>
             );};
             const dayNet=arr=>arr.reduce((n,r)=>n+Number(r.amount),0);
@@ -381,12 +389,10 @@ export function LedgerTab({user,onMoney,bal,onChange}){
                   <Row label="NET WORTH" vals={[netWorth,...Array(nCol-1).fill(null)]} bold total/>
                 </tbody>
               </table></div>
-              {nCol>1&&<div style={{fontSize:9.5,color:"#999",marginTop:6}}>Financial position is a single snapshot as of today; only performance figures compare across periods.</div>}
             </div>
             <div style={{textAlign:"center",fontSize:9.5,color:"#999",marginTop:16,paddingTop:10,borderTop:"1px solid #ddd"}}>{BIZ.name} · {BIZ.address} · {bizPhones()}<br/>Generated {genDate} from KARU Accounts. Figures management-prepared, unaudited.</div>
           </div>
           <button className="btn-y" onClick={()=>{document.body.classList.add("printing-statement");window.print();setTimeout(()=>document.body.classList.remove("printing-statement"),500);}} style={{width:"100%",marginTop:12}}>Print / Save as PDF</button>
-          <div style={{fontSize:13,color:"#8A97A8",marginTop:8,textAlign:"center"}}>Screenshot, or Print to save as PDF for a bank or partner.</div>
         </div>
         );
       })()}
@@ -402,7 +408,6 @@ export function LedgerTab({user,onMoney,bal,onChange}){
           <div style={{display:"flex",gap:8,marginBottom:12}}>
             <button className="btn-y" onClick={()=>{setTab("overview");setAct("allocate");}} style={{flex:1,fontSize:14}}>Top up petty cash</button>
           </div>
-          <div style={{fontSize:13,color:"#8A97A8",marginBottom:12}}>Record petty spends on the Expenses tab (+ Petty spend). They appear here and in your expenses.</div>
           {pettyRows.length===0?<div style={{color:"#8A97A8",textAlign:"center",padding:"20px 0",fontSize:14}}>No petty cash activity yet.</div>:(()=>{
             const pcRow=(r)=>(
               <div key={r.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 0",borderBottom:"1px solid #101B36"}}>

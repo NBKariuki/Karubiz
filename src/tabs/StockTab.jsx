@@ -58,7 +58,7 @@ export function StockTab({user,onMoney}){
   const startEdit=(item,t)=>{
     if(t.status==="locked"){alert("This trip is locked.");return;}
     setEditItem(item);
-    setEditVals({name:item.name,category:item.category,qty_in:item.qty_in,unit_cost:item.unit_cost,selling_price:item.selling_price});
+    setEditVals({name:item.name,category:item.category,qty_in:item.qty_in,selling_price:item.selling_price});
     setEditReason(""); setErr("");
   };
 
@@ -104,12 +104,14 @@ export function StockTab({user,onMoney}){
     if(noP){alert(`Set a selling price for ${noP.name}.`);return;}
     setSaving(true);
     try{
-      await sb.post("karu_stock",vi.map(i=>({trip_id:t.id,trip_no:t.trip_no,name:i.name,category:i.category,qty_in:Number(i.qty_in),qty_sold:0,unit_cost:Number(i.unit_cost),selling_price:Number(i.selling_price||0),date_in:t.date})));
+      const added=await sb.post("karu_stock",vi.map(i=>({trip_id:t.id,trip_no:t.trip_no,name:i.name,category:i.category,qty_in:Number(i.qty_in),qty_sold:0,unit_cost:Number(i.unit_cost),selling_price:Number(i.selling_price||0),date_in:t.date})));
       const addedCost=vi.reduce((s,i)=>s+(Number(i.qty_in)*Number(i.unit_cost)),0);
       await sb.patch("karu_trips",t.id,{total_cost:Number(t.total_cost)+addedCost});
       const pf=t.paid_from||"sacco"; const ashort=lockStaff.split(" ")[0];
+      try{
       if(pf==="personal") await recordMoney({account:"owed_"+ashort.toLowerCase(),amount:addedCost,type:"trip_personal",partner:lockStaff,description:`${t.trip_no} extra items (paid by ${ashort})`,date:t.date,recorded_by:lockStaff});
       else await recordMoney({account:pf,amount:-addedCost,type:"trip",ref:t.trip_no,description:`${t.trip_no} extra items`,date:t.date,recorded_by:lockStaff});
+      }catch(e2){ try{ for(const r of (added||[])) await sb.del("karu_stock",r.id); await sb.patch("karu_trips",t.id,{total_cost:Number(t.total_cost)}); }catch{ throw new Error("Items were added but the money was NOT recorded. Check this trip and the Ledger."); } throw e2; }
       if(onMoney) onMoney();
       await logAudit({trip_no:t.trip_no,record_id:t.id,action:"add_items",reason:`Added ${vi.length} item(s) to trip`,changed_by:lockStaff});
       setAddingToTrip(null);
@@ -210,7 +212,6 @@ export function StockTab({user,onMoney}){
                   </div>
                   <div style={{display:"flex",gap:2,flexShrink:0}}>
                     {can(user,"adjust")&&<button onClick={()=>{setAdjItem(b);setAdjQty(1);}} style={{background:"none",border:"none",color:"#C2CBD6",fontSize:14,padding:"8px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Adjust</button>}
-                    {tr&&!locked&&can(user,"edit")&&withinWindow(b.created_at)&&<button onClick={()=>startEdit(b,tr)} style={{background:"none",border:"none",color:"#E85B5B",fontSize:14,padding:"8px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Edit</button>}
                   </div>
                 </div>);
               })}
@@ -263,6 +264,10 @@ export function StockTab({user,onMoney}){
     if(!vi.length){setErr("Add at least one item.");return;}
     const noP=vi.find(i=>!(Number(i.selling_price)>0));
     if(noP){setErr(`Set a selling price for ${noP.name}.`);return;}
+    if(!importingOrder){
+      let open=[]; try{ open=(await sb.get("karu_orders","select=order_no,received_trip_no,suppliers")).filter(o=>!o.received_trip_no).map(o=>({no:o.order_no,dep:(o.suppliers||[]).filter(x=>x.status!=="cancelled").reduce((t,x)=>t+Number(x.deposit_paid||0),0)})).filter(o=>o.dep>0); }catch{}
+      if(open.length&&!confirm(`${open.map(o=>`${o.no} (deposit ${fmtK(o.dep)})`).join(", ")} already paid. If this trip is that order, cancel and use Import from order, otherwise the deposit is counted twice. Save as a separate purchase?`)) return;
+    }
     setSaving(true); setErr("");
     try{
       const tripNo=`KARU-TRIP-${String(trips.length+1).padStart(3,"0")}`;
@@ -273,15 +278,17 @@ export function StockTab({user,onMoney}){
       if(importingOrder){ alreadyPaid=(importingOrder.suppliers||[]).filter(s=>s.status!=="cancelled").reduce((t,s)=>t+Number(s.deposit_paid||0),0); }
       const cashToDeduct=Math.max(0,totalCost-alreadyPaid);
       const [newTrip]=await sb.post("karu_trips",{trip_no:tripNo,date:trip.date,notes:trip.notes,total_cost:totalCost,created_by:trip.created_by,status:"open",paid_from:trip.paid_from});
+      const rowsIn=await sb.post("karu_stock",vi.map(i=>({trip_id:newTrip.id,trip_no:tripNo,name:i.name,category:i.category,qty_in:Number(i.qty_in),qty_sold:0,unit_cost:Number(i.unit_cost),selling_price:Number(i.selling_price||0),date_in:trip.date})));
       const tshort=trip.created_by.split(" ")[0];
+      try{
       if(trip.paid_from==="personal"){
         if(cashToDeduct>0) await recordMoney({account:"owed_"+tshort.toLowerCase(),amount:cashToDeduct,type:"trip_personal",partner:trip.created_by,description:`${tripNo} (paid by ${tshort})${alreadyPaid>0?` · ${fmtK(alreadyPaid)} deposit already paid`:""}`,date:trip.date,recorded_by:trip.created_by});
       } else {
         if(cashToDeduct>0) await recordMoney({account:trip.paid_from,amount:-cashToDeduct,type:"trip",ref:tripNo,description:`Sourcing ${tripNo}${alreadyPaid>0?` · balance after ${fmtK(alreadyPaid)} deposit`:""}`,date:trip.date,recorded_by:trip.created_by});
       }
+      }catch(e2){ try{ for(const r of (rowsIn||[])) await sb.del("karu_stock",r.id); await sb.del("karu_trips",newTrip.id); }catch{ throw new Error("The trip was saved but the money was NOT recorded. Check the Stock tab and the Ledger before trying again."); } throw e2; }
       if(alreadyPaid>0) await logAudit({trip_no:tripNo,record_id:newTrip.id,action:"deposit_netted",field_changed:tripNo,old_value:String(totalCost),new_value:String(cashToDeduct),reason:`${fmtK(alreadyPaid)} deposit already paid on ${importingOrder?.order_no}, only balance deducted`,changed_by:trip.created_by});
       if(onMoney) onMoney();
-      await sb.post("karu_stock",vi.map(i=>({trip_id:newTrip.id,trip_no:tripNo,name:i.name,category:i.category,qty_in:Number(i.qty_in),qty_sold:0,unit_cost:Number(i.unit_cost),selling_price:Number(i.selling_price||0),date_in:trip.date})));
       await logAudit({trip_no:tripNo,record_id:newTrip.id,action:"create",reason:"New sourcing trip",changed_by:trip.created_by});
       if(importingOrder){ await sb.patch("karu_orders",importingOrder.id,{received_trip_no:tripNo,status:"received",updated_at:new Date().toISOString()}); setImportingOrder(null); }
       await loadAll();
@@ -319,18 +326,14 @@ export function StockTab({user,onMoney}){
         <button className="btn-g" onClick={()=>{setEditItem(null);setErr("");}}>Cancel</button>
         <div style={{fontSize:17,fontWeight:600}}>Edit Item</div>
       </div>
-      <div style={{background:"#0A1128",border:"1px solid rgba(245,192,0,0.25)",borderRadius:8,padding:12,marginBottom:14,fontSize:14,color:"#8899AA"}}>
-        Editing <strong style={{color:"#E8E2D4"}}>{editItem.name}</strong> from {editItem.trip_no}. All changes are timestamped and logged.
-      </div>
       <div className="field"><label>Name</label><input value={editVals.name} onChange={e=>setEditVals(x=>({...x,name:e.target.value}))}/></div>
       <div className="field"><label>Category</label><select value={editVals.category} onChange={e=>setEditVals(x=>({...x,category:e.target.value}))}>{CAT_OPTS.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></div>
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
         <div className="field"><label>Qty in</label><input type="number" value={editVals.qty_in} onChange={e=>setEditVals(x=>({...x,qty_in:Number(e.target.value)}))}/></div>
-        <div className="field"><label>Cost (KSh)</label><input type="number" value={editVals.unit_cost} onChange={e=>setEditVals(x=>({...x,unit_cost:Number(e.target.value)}))}/></div>
         <div className="field"><label>Sell at (KSh)</label><input type="number" value={editVals.selling_price} onChange={e=>setEditVals(x=>({...x,selling_price:Number(e.target.value)}))}/></div>
       </div>
       <div className="field"><label>Who is editing</label><div className="tog">{STAFF.map(s=><button key={s} className={`tog-btn${editStaff===s?" on":""}`} onClick={()=>setEditStaff(s)}>{s.split(" ")[0]}</button>)}</div></div>
-      <div className="field"><label>Reason for edit (required)</label><textarea value={editReason} onChange={e=>setEditReason(e.target.value)} placeholder="Explain what is being corrected and why..."/></div>
+      <div className="field"><label>Reason for edit (required)</label><textarea value={editReason} onChange={e=>setEditReason(e.target.value)} placeholder="Reason"/></div>
       {err&&<div style={{color:"#E85B5B",fontSize:15,marginBottom:12}}>{err}</div>}
       <button className="btn-y" onClick={saveEdit} disabled={saving} style={{width:"100%",padding:14}}>{saving?"Saving...":"Save Changes"}</button>
     </div>
@@ -343,7 +346,7 @@ export function StockTab({user,onMoney}){
         <div className="title">New Sourcing Trip</div>
         <div className="badge b-y" style={{marginLeft:"auto"}}>KARU-TRIP-{String(trips.length+1).padStart(3,"0")}</div>
       </div>
-      {importingOrder&&<div style={{background:"rgba(245,192,0,0.08)",border:"1px solid rgba(245,192,0,0.3)",borderRadius:8,padding:10,marginBottom:14,fontSize:14,color:"#8899AA"}}>Imported from <strong style={{color:"#E8E2D4"}}>{importingOrder.order_no}</strong>. Confirm each item's actual cost and set selling prices before saving. Remember any deposit already paid.</div>}
+      {importingOrder&&<div style={{background:"rgba(245,192,0,0.08)",border:"1px solid rgba(245,192,0,0.3)",borderRadius:8,padding:10,marginBottom:14,fontSize:14,color:"#8899AA"}}>Imported from <strong style={{color:"#E8E2D4"}}>{importingOrder.order_no}</strong>.</div>}
       <div className="field"><label>Date</label><input type="date" value={trip.date} onChange={e=>setTrip(x=>({...x,date:e.target.value}))}/></div>
       {can(user,"users")?(
         <div className="field"><label>Recorded by</label><div className="tog">{STAFF.map(s=><button key={s} className={`tog-btn${trip.created_by===s?" on":""}`} onClick={()=>setTrip(x=>({...x,created_by:s}))}>{s.split(" ")[0]}</button>)}</div></div>
@@ -395,7 +398,6 @@ export function StockTab({user,onMoney}){
         return (
         <div className="subscreen">
           <div className="subscreen-hd"><div className="title">Stock Take</div></div>
-          <div style={{fontSize:14,color:"#AEB9C7",marginBottom:14,lineHeight:1.5}}>Count what's physically on the shelf. Leave a row blank if it matches. Where your count differs, give a reason — the app adjusts stock to match reality and logs it.</div>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:14}}>
             <div className="stat"><div className="stat-n" style={{fontSize:18,color:"#8899AA"}}>{fmtK(sysVal)}</div><div className="stat-l">System</div></div>
             <div className="stat"><div className="stat-n" style={{fontSize:18,color:"#F5C000"}}>{fmtK(cntVal)}</div><div className="stat-l">Counted</div></div>
@@ -537,7 +539,7 @@ export function StockTab({user,onMoney}){
                     <details className="dtl">
                       <summary style={{textAlign:"center",background:"rgba(76,175,80,0.1)",border:"1px solid rgba(76,175,80,0.3)",color:"#4CAF50",padding:"11px",borderRadius:8,fontSize:16,fontWeight:600}}>Lock trip</summary>
                       <div style={{paddingTop:12}}>
-                        <div style={{fontSize:14,color:"#A9B5C6",marginBottom:8}}>Who is confirming? No one can edit this trip after it is locked.</div>
+                        <div style={{fontSize:14,color:"#A9B5C6",marginBottom:8}}>Who is confirming?</div>
                         <div className="tog" style={{marginBottom:10}}>{STAFF.map(s=><button key={s} className={`tog-btn${lockStaff===s?" on":""}`} onClick={()=>setLockStaff(s)}>{s.split(" ")[0]}</button>)}</div>
                         <button className="btn-y" onClick={()=>lockTrip(t)} disabled={saving} style={{width:"100%",fontSize:16}}>{saving?"Locking...":"Confirm lock"}</button>
                       </div>

@@ -118,10 +118,10 @@ export function ReportsTab({user,bal}){
     setLoading(true);
     try{
       const [sales,expenses,stock,losses]=await Promise.all([
-        sb.get("karu_sales","select=*&voided=eq.false&order=date.desc"),
-        sb.get("karu_expenses","select=*&order=date.desc"),
-        sb.get("karu_stock","select=*"),
-        sb.get("karu_losses","select=*&order=date.desc").catch(()=>[])
+        sb.getAll("karu_sales","select=*&voided=eq.false&order=date.desc"),
+        sb.getAll("karu_expenses","select=*&order=date.desc"),
+        sb.getAll("karu_stock","select=*"),
+        sb.getAll("karu_losses","select=*&order=date.desc").catch(()=>[])
       ]);
       setData({sales,expenses,stock,losses});
     }catch(e){console.error(e);}
@@ -180,19 +180,19 @@ export function ReportsTab({user,bal}){
     };
     try{
       if(kind==="sales"){
-        const all=await sb.get("karu_sales","select=*&order=date.desc");
+        const all=await sb.getAll("karu_sales","select=*&order=date.desc");
         dl("sales",all.map(s=>({receipt_no:s.receipt_no,date:s.date,time:s.time_str,served_by:s.served_by,customer:s.customer_name,phone:s.customer_phone,items:(s.items||[]).map(i=>`${i.name} x${i.qty} @${i.price}`).join("; "),total:s.total,amount_paid:s.amount_paid??s.total,balance_due:s.balance_due||0,payment:s.payment_method,mpesa_code:s.mpesa_code,notes:s.notes,voided:s.voided?"YES":"",void_reason:s.void_reason})));
       } else if(kind==="expenses"){
-        const all=await sb.get("karu_expenses","select=*&order=date.desc");
+        const all=await sb.getAll("karu_expenses","select=*&order=date.desc");
         dl("expenses",all.map(e=>({date:e.date,category:e.category,description:e.description,amount:e.amount,paid_from:e.paid_from,recorded_by:e.recorded_by})));
       } else if(kind==="stock"){
-        const all=await sb.get("karu_stock","select=*&order=trip_no.asc");
+        const all=await sb.getAll("karu_stock","select=*&order=trip_no.asc");
         dl("stock",all.map(s=>({trip_no:s.trip_no,date_in:s.date_in,item:s.name,category:s.category,qty_in:s.qty_in,qty_sold:s.qty_sold,qty_adjusted:s.qty_adjusted||0,qty_available:s.qty_in-s.qty_sold-(s.qty_adjusted||0),unit_cost:s.unit_cost,selling_price:s.selling_price,stock_value:(s.qty_in-s.qty_sold-(s.qty_adjusted||0))*s.unit_cost})));
       } else if(kind==="money"){
-        const all=await sb.get("karu_money","select=*&order=date.desc,created_at.desc");
+        const all=await sb.getAll("karu_money","select=*&order=date.desc,created_at.desc");
         dl("money",all.map(m=>({date:m.date,account:m.account,type:m.type,amount:m.amount,description:m.description,ref:m.ref,partner:m.partner,recorded_by:m.recorded_by})));
       } else if(kind==="losses"){
-        const all=await sb.get("karu_losses","select=*&order=date.desc");
+        const all=await sb.getAll("karu_losses","select=*&order=date.desc");
         dl("losses",all.map(l=>({date:l.date,kind:l.kind,item:l.item_name,qty:l.qty,cost_value:l.cost_value,retail_value:l.retail_value,description:l.description,recorded_by:l.recorded_by})));
       }
     }catch(e){alert("Export failed: "+e.message);}
@@ -311,7 +311,6 @@ export function ReportsTab({user,bal}){
         <Row label="Still owed from these sales" sub="the gap between invoiced and collected" value={fmtK(num(cur.owed))} color="#E8A45B"/>
       </More>
       <More title="Month by month">
-        <div style={{fontSize:12,color:"#8A97A8",marginBottom:8}}>Profit = sales invoiced less cost of goods (with goods transport), expenses and losses. Amounts in KSh.</div>
         <div style={{overflowX:"auto"}}>
           <table style={{width:"100%",borderCollapse:"collapse",fontSize:14,minWidth:360}}>
             <thead><tr>{["Month","Sales","COGS","Expenses","Profit"].map(h=><th key={h} style={{textAlign:h==="Month"?"left":"right",padding:"4px 4px 8px",color:"#AEB9C7",fontWeight:600,borderBottom:"1px solid #1A2A4A",whiteSpace:"nowrap"}}>{h}</th>)}</tr></thead>
@@ -327,7 +326,7 @@ export function ReportsTab({user,bal}){
         </div>
       </More>
       <More title="Growth projection">
-        <div style={{fontSize:14,color:"#8A97A8",marginBottom:10}}>If the current trend holds ({avgNet>=0?"+":""}{fmtK(avgNet)} a month on average, from {(done.length?done:an.monthly).length} month{(done.length?done:an.monthly).length===1?"":"s"} of trading)</div>
+        <div style={{fontSize:14,color:"#8A97A8",marginBottom:10}}>At {avgNet>=0?"+":""}{fmtK(avgNet)} a month</div>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
           {proj.map(p=>(
             <div key={p.m} style={{textAlign:"center",background:"#0A1128",border:"1px solid #1A2A4A",borderRadius:8,padding:"10px 6px"}}>
@@ -335,7 +334,6 @@ export function ReportsTab({user,bal}){
               <div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>in {p.m} mo</div>
             </div>))}
         </div>
-        <div style={{fontSize:12,color:"#8A97A8",marginTop:8,lineHeight:1.4}}>Starts from cash plus stock at cost. A straight-line estimate, not a forecast. Real results depend on sales, sourcing and seasonality.</div>
       </More>
       {snap.owed&&Object.keys(snap.owed).length>0&&(
         <More title="Partner balances">
@@ -356,7 +354,6 @@ export function ReportsTab({user,bal}){
     {ty&&typeRows.length>0&&(
       <div className="card" style={{marginBottom:10}}>
         <div style={{fontSize:13,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:2}}>By product type</div>
-        <div style={{fontSize:12,color:"#8A97A8",marginBottom:6}}>Trend line shows weekly units. Tap a type for its items and outlook.</div>
         {(showAllTypes?typeRows:typeRows.slice(0,6)).map((r,i,arr)=>{
           const col=STATUS_COLOR[r.status]||"#8A97A8";
           const d=r.c&&R.pFrom?pctDelta(num(r.c.units),num(r.p&&r.p.units)):null;
@@ -387,7 +384,6 @@ export function ReportsTab({user,bal}){
           <Row label="Expected sales" sub={weeks.length>1?`range KSh ${fmt(Math.max(0,4*eR-sR))} to ${fmt(4*eR+sR)}`:""} value={"KSh "+fmt(4*eR)} color="#4CAF50"/>
           {slowTypes.length>0&&<Row label="Likely slow" sub="selling slower than usual" value={slowTypes.map(r=>r.name).slice(0,4).join(", ")} color="#E8A45B"/>}
           {lowStock.length>0&&<Row label="Check stock" sub="under 3 weeks of cover" value={lowStock.map(r=>r.name).slice(0,4).join(", ")}/>}
-          <div style={{fontSize:12,color:"#8A97A8",marginTop:8,lineHeight:1.4}}>Based on {weeks.length} complete week{weeks.length===1?"":"s"} of sales, weighted towards the recent ones. The range is the normal ups and downs, so one big sale does not move it much. This improves as more weeks are recorded.</div>
         </More>);
     })()}
     {topItems.length>0&&(
@@ -479,7 +475,6 @@ export function ReportsTab({user,bal}){
                         </tr>))}</tbody>
                     </table>
                   </div>
-                  <div style={{fontSize:12,color:"#8A97A8",marginTop:6}}>Share is of this type's sales. Disc. is the average discount off the quoted price.</div>
                 </>}
               </div>
             </div>

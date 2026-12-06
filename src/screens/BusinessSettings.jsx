@@ -20,7 +20,6 @@ export function BusinessSettings({user,onBack}){
   return (
     <div>
       <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:16}}><button className="btn-g" onClick={onBack} style={{fontSize:13}}>Back</button><div style={{fontSize:15,fontWeight:600}}>Business Settings</div></div>
-      <div style={{fontSize:12,color:"#8A97A8",marginBottom:14,lineHeight:1.5}}>These appear on every receipt and the financial statement. Change them anytime.</div>
       <div className="field"><label>Business name</label><input value={f.name} onChange={e=>setF(x=>({...x,name:e.target.value}))} placeholder="e.g. KARU FURNITURE"/></div>
       <div className="field"><label>Address</label><input value={f.address} onChange={e=>setF(x=>({...x,address:e.target.value}))} placeholder="Street / area, town"/></div>
       <div className="field"><label>Phone 1</label><input value={f.phone1} onChange={e=>setF(x=>({...x,phone1:e.target.value}))} placeholder="07XX XXX XXX"/></div>

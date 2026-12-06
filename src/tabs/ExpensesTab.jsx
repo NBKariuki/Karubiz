@@ -10,13 +10,15 @@ export function ExpensesTab({user,onMoney}){
   const [err,setErr]=useState("");
   const [showForm,setShowForm]=useState(false);
   const [showPetty,setShowPetty]=useState(false); const [pcCat,setPcCat]=useState(""); const [pcNote,setPcNote]=useState(""); const [pcAmt,setPcAmt]=useState(""); const [pcSaving,setPcSaving]=useState(false);
+  // If the money entry fails, take the expense back out so nothing is half saved.
+  const saveMoney=async(rowId,fn)=>{ try{ await fn(); }catch(e){ try{ await sb.del("karu_expenses",rowId); }catch{ throw new Error("The expense was saved but the money was not recorded. Delete the expense and enter it again."); } throw e; } };
   const doPettySpend=async()=>{
     if(!pcCat){alert("Pick a category.");return;}
     const a=Number(pcAmt); if(!a||a<=0){alert("Enter an amount.");return;} if(!pcNote.trim()){alert("Add a note.");return;}
     setPcSaving(true);
     try{
-      await recordMoney({account:"petty",amount:-a,type:"petty_spend",description:`${pcCat}: ${pcNote}`,date:todayStr(),recorded_by:user.full_name});
-      await sb.post("karu_expenses",{date:todayStr(),category:pcCat,description:pcNote,amount:a,recorded_by:user.full_name,paid_from:"petty"});
+      const [row]=await sb.post("karu_expenses",{date:todayStr(),category:pcCat,description:pcNote,amount:a,recorded_by:user.full_name,paid_from:"petty"});
+      await saveMoney(row.id,async()=>{ await recordMoney({account:"petty",amount:-a,type:"petty_spend",description:`${pcCat}: ${pcNote}`,date:todayStr(),recorded_by:user.full_name}); });
       if(onMoney) onMoney();
       setShowPetty(false); setPcAmt(""); setPcCat(""); setPcNote("");
       await loadExp();
@@ -42,10 +44,12 @@ export function ExpensesTab({user,onMoney}){
     if(!form.amount||Number(form.amount)<=0){setErr("Enter a valid amount.");return;}
     setSaving(true); setErr("");
     try{
-      await sb.post("karu_expenses",{...form,amount:Number(form.amount)});
+      const [row]=await sb.post("karu_expenses",{...form,amount:Number(form.amount)});
       const a=Number(form.amount); const short=form.recorded_by.split(" ")[0]; const lbl=`${form.category}${form.description?" · "+form.description:""}`;
+      await saveMoney(row.id,async()=>{
       if(form.paid_from==="personal") await recordMoney({account:"owed_"+short.toLowerCase(),amount:a,type:"expense_personal",partner:form.recorded_by,description:`${lbl} (paid by ${short})`,date:form.date,recorded_by:form.recorded_by});
       else await recordMoney({account:form.paid_from,amount:-a,type:"expense",description:lbl,date:form.date,recorded_by:form.recorded_by});
+      });
       if(onMoney) onMoney();
       setShowForm(false);
       setForm({date:new Date().toISOString().split("T")[0],category:"",description:"",amount:"",recorded_by:defStaff(user),paid_from:"sacco"});
@@ -63,15 +67,12 @@ export function ExpensesTab({user,onMoney}){
       const orig=exp.find(x=>x.id===editing.id);
       const oldAmt=Number(orig.amount); const newAmt=Number(editing.amount);
       const oShort=orig.recorded_by.split(" ")[0].toLowerCase(); const nShort=editing.recorded_by.split(" ")[0].toLowerCase();
-      // Reverse original money effect
-      if(orig.paid_from==="personal") await recordMoney({account:"owed_"+oShort,amount:-oldAmt,type:"expense_edit_reverse",description:`Reverse (edit) ${orig.category}`,date:orig.date,recorded_by:user.full_name});
-      else await recordMoney({account:orig.paid_from||"sacco",amount:oldAmt,type:"expense_edit_reverse",description:`Reverse (edit) ${orig.category}`,date:orig.date,recorded_by:user.full_name});
-      // Apply new money effect
       const lbl=`${editing.category}${editing.description?" · "+editing.description:""}`;
-      if(editing.paid_from==="personal") await recordMoney({account:"owed_"+nShort,amount:newAmt,type:"expense_personal",partner:editing.recorded_by,description:`${lbl} (edited)`,date:editing.date,recorded_by:user.full_name});
-      else await recordMoney({account:editing.paid_from||"sacco",amount:-newAmt,type:"expense",description:`${lbl} (edited)`,date:editing.date,recorded_by:user.full_name});
-      // Update the expense row
-      await sb.patch("karu_expenses",editing.id,{date:editing.date,category:editing.category,description:editing.description,amount:newAmt,recorded_by:editing.recorded_by,paid_from:editing.paid_from});
+      const revRow=orig.paid_from==="personal"?{account:"owed_"+oShort,amount:-oldAmt,type:"expense_edit_reverse",description:`Reverse (edit) ${orig.category}`,date:orig.date,recorded_by:user.full_name}:{account:orig.paid_from||"sacco",amount:oldAmt,type:"expense_edit_reverse",description:`Reverse (edit) ${orig.category}`,date:orig.date,recorded_by:user.full_name};
+      const newRow=editing.paid_from==="personal"?{account:"owed_"+nShort,amount:newAmt,type:"expense_personal",partner:editing.recorded_by,description:`${lbl} (edited)`,date:editing.date,recorded_by:user.full_name}:{account:editing.paid_from||"sacco",amount:-newAmt,type:"expense",description:`${lbl} (edited)`,date:editing.date,recorded_by:user.full_name};
+      await recordMoney([revRow,newRow]);
+      try{ await sb.patch("karu_expenses",editing.id,{date:editing.date,category:editing.category,description:editing.description,amount:newAmt,recorded_by:editing.recorded_by,paid_from:editing.paid_from}); }
+      catch(e2){ try{ await recordMoney([{...revRow,amount:-revRow.amount,description:"Undo failed edit"},{...newRow,amount:-newRow.amount,description:"Undo failed edit"}]); }catch{} throw e2; }
       await logAudit({trip_no:null,record_id:editing.id,action:"edit_expense",field_changed:editing.category,old_value:`${oldAmt} ${orig.paid_from}`,new_value:`${newAmt} ${editing.paid_from}`,reason:editReason,changed_by:user.full_name});
       if(onMoney) onMoney();
       setEditing(null); await loadExp();
@@ -82,9 +83,9 @@ export function ExpensesTab({user,onMoney}){
     if(!confirm(`Delete this expense of ${fmtK(Number(e.amount))}? This reverses its money effect.`))return;
     try{
       const short=e.recorded_by.split(" ")[0].toLowerCase(); const amt=Number(e.amount);
-      if(e.paid_from==="personal") await recordMoney({account:"owed_"+short,amount:-amt,type:"expense_delete",description:`Deleted ${e.category}`,date:e.date,recorded_by:user.full_name});
-      else await recordMoney({account:e.paid_from||"sacco",amount:amt,type:"expense_delete",description:`Deleted ${e.category}`,date:e.date,recorded_by:user.full_name});
-      await sb.del("karu_expenses",e.id);
+      const back=e.paid_from==="personal"?{account:"owed_"+short,amount:-amt,type:"expense_delete",description:`Deleted ${e.category}`,date:e.date,recorded_by:user.full_name}:{account:e.paid_from||"sacco",amount:amt,type:"expense_delete",description:`Deleted ${e.category}`,date:e.date,recorded_by:user.full_name};
+      await recordMoney(back);
+      try{ await sb.del("karu_expenses",e.id); }catch(e2){ try{ await recordMoney({...back,amount:-back.amount,description:`Restore ${e.category}`}); }catch{} throw e2; }
       await logAudit({trip_no:null,record_id:e.id,action:"delete_expense",field_changed:e.category,old_value:String(amt),new_value:"0",reason:"Expense deleted",changed_by:user.full_name});
       if(onMoney) onMoney();
       await loadExp();
@@ -120,7 +121,6 @@ export function ExpensesTab({user,onMoney}){
       {showPetty&&(
         <div className="card" style={{marginBottom:14,border:"1px solid rgba(245,192,0,0.25)"}}>
           <div style={{fontSize:14,fontWeight:600,marginBottom:4}}>Record Petty Cash Spend</div>
-          <div style={{fontSize:13,color:"#8A97A8",marginBottom:12}}>Comes out of the petty cash pocket and logs here as an expense.</div>
           <div className="field"><label>Category</label><CategoryPicker value={pcCat} onChange={setPcCat}/></div>
           <div className="field"><label>Note (what for)</label><input required value={pcNote} onChange={e=>setPcNote(e.target.value)} placeholder="e.g. Tea for the shop"/></div>
           <div className="field"><label>Amount (KSh)</label><input required type="number" value={pcAmt} onChange={e=>setPcAmt(e.target.value)} placeholder="0"/></div>
@@ -135,7 +135,7 @@ export function ExpensesTab({user,onMoney}){
           <div className="field"><label>Description</label><input required value={form.description} onChange={e=>setForm(x=>({...x,description:e.target.value}))} placeholder="e.g. October rent payment"/></div>
           <div className="field"><label>Amount (KSh)</label><input required type="number" value={form.amount} onChange={e=>setForm(x=>({...x,amount:e.target.value}))} placeholder="0"/></div>
           <div className="field"><label>Recorded by</label><div className="tog">{STAFF.map(s=><button key={s} className={`tog-btn${form.recorded_by===s?" on":""}`} onClick={()=>setForm(x=>({...x,recorded_by:s}))}>{s.split(" ")[0]}</button>)}</div></div>
-          <div className="field"><label>Paid from</label><div className="tog"><button className={`tog-btn${form.paid_from==="cash"?" on":""}`} onClick={()=>setForm(x=>({...x,paid_from:"cash"}))}>Cash</button><button className={`tog-btn${form.paid_from==="sacco"?" on":""}`} onClick={()=>setForm(x=>({...x,paid_from:"sacco"}))}>Bank</button><button className={`tog-btn${form.paid_from==="personal"?" on":""}`} onClick={()=>setForm(x=>({...x,paid_from:"personal"}))}>Personal</button></div>
+          <div className="field"><label>Paid from</label><div className="tog"><button className={`tog-btn${form.paid_from==="cash"?" on":""}`} onClick={()=>setForm(x=>({...x,paid_from:"cash"}))}>Cash</button><button className={`tog-btn${form.paid_from==="sacco"?" on":""}`} onClick={()=>setForm(x=>({...x,paid_from:"sacco"}))}>Bank</button><button className={`tog-btn${form.paid_from==="petty"?" on":""}`} onClick={()=>setForm(x=>({...x,paid_from:"petty"}))}>Petty</button><button className={`tog-btn${form.paid_from==="personal"?" on":""}`} onClick={()=>setForm(x=>({...x,paid_from:"personal"}))}>Personal</button></div>
           {form.paid_from==="personal"&&<div style={{fontSize:13,color:"#E8A45B",marginTop:5}}>Business will owe {form.recorded_by.split(" ")[0]} this amount</div>}</div>
           {err&&<div style={{color:"#E85B5B",fontSize:14,marginBottom:10}}>{err}</div>}
           <div style={{display:"flex",gap:8}}><button className="btn-y" onClick={save} disabled={saving} style={{flex:1}}>{saving?"Saving...":"Save"}</button><button className="btn-g" onClick={()=>{setShowForm(false);setErr("");}}>Cancel</button></div>
@@ -144,13 +144,12 @@ export function ExpensesTab({user,onMoney}){
       {editing&&(
         <div className="card" style={{marginBottom:14,border:"1px solid rgba(232,164,91,0.4)"}}>
           <div style={{fontSize:14,fontWeight:600,marginBottom:4,color:"#E8A45B"}}>Edit Expense</div>
-          <div style={{fontSize:13,color:"#8899AA",marginBottom:12}}>The money effect will be corrected automatically.</div>
           <div className="field"><label>Date</label><input type="date" value={editing.date} onChange={e=>setEditing(x=>({...x,date:e.target.value}))}/></div>
           <div className="field"><label>Category</label><CategoryPicker value={editing.category} extra={editing.category} onChange={v=>setEditing(x=>({...x,category:v}))}/></div>
           <div className="field"><label>Description</label><input value={editing.description||""} onChange={e=>setEditing(x=>({...x,description:e.target.value}))}/></div>
           <div className="field"><label>Amount (KSh)</label><input type="number" value={editing.amount} onChange={e=>setEditing(x=>({...x,amount:e.target.value}))}/></div>
           <div className="field"><label>Recorded by</label><div className="tog">{STAFF.map(s=><button key={s} className={`tog-btn${editing.recorded_by===s?" on":""}`} onClick={()=>setEditing(x=>({...x,recorded_by:s}))}>{s.split(" ")[0]}</button>)}</div></div>
-          <div className="field"><label>Paid from</label><div className="tog"><button className={`tog-btn${editing.paid_from==="cash"?" on":""}`} onClick={()=>setEditing(x=>({...x,paid_from:"cash"}))}>Cash</button><button className={`tog-btn${editing.paid_from==="sacco"?" on":""}`} onClick={()=>setEditing(x=>({...x,paid_from:"sacco"}))}>Bank</button><button className={`tog-btn${editing.paid_from==="personal"?" on":""}`} onClick={()=>setEditing(x=>({...x,paid_from:"personal"}))}>Personal</button></div></div>
+          <div className="field"><label>Paid from</label><div className="tog"><button className={`tog-btn${editing.paid_from==="cash"?" on":""}`} onClick={()=>setEditing(x=>({...x,paid_from:"cash"}))}>Cash</button><button className={`tog-btn${editing.paid_from==="sacco"?" on":""}`} onClick={()=>setEditing(x=>({...x,paid_from:"sacco"}))}>Bank</button><button className={`tog-btn${editing.paid_from==="petty"?" on":""}`} onClick={()=>setEditing(x=>({...x,paid_from:"petty"}))}>Petty</button><button className={`tog-btn${editing.paid_from==="personal"?" on":""}`} onClick={()=>setEditing(x=>({...x,paid_from:"personal"}))}>Personal</button></div></div>
           <div className="field"><label>Reason for change (required)</label><textarea value={editReason} onChange={e=>setEditReason(e.target.value)} placeholder="e.g. Wrong amount entered, corrected"/></div>
           {err&&<div style={{color:"#E85B5B",fontSize:14,marginBottom:10}}>{err}</div>}
           <div style={{display:"flex",gap:8}}><button className="btn-y" onClick={saveEdit} disabled={saving} style={{flex:1}}>{saving?"Saving...":"Save Changes"}</button><button className="btn-g" onClick={()=>{setEditing(null);setErr("");}}>Cancel</button></div>

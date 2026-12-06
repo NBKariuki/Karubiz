@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { PARTNERS, STAFF, can, firstName, fmtK, partnerKey, recordMoney, sb, todayStr } from "../lib";
+import { PARTNERS, STAFF, can, firstName, fmtK, errMsg, partnerKey, recordMoney, sb, todayStr } from "../lib";
 import { CloseDay } from "../screens/CloseDay";
 import { StoreCredit } from "../screens/StoreCredit";
 import { BusinessSettings } from "../screens/BusinessSettings";
@@ -15,7 +15,7 @@ export function SidePanel({user,bal,onClose,onChange,onLogout}){
   const [moves,setMoves]=useState([]); const [saving,setSaving]=useState(false);
   useEffect(()=>{ sb.get("karu_money","select=*&order=created_at.desc&limit=12").then(setMoves).catch(()=>{}); },[bal]);
   const rb=()=>{setAmt("");setAct(null);onChange();};
-  const doOpening=async()=>{
+  const _doOpening=async()=>{
     if(!openCash&&!openSacco) return;
     setSaving(true);
     const rows=[];
@@ -23,18 +23,20 @@ export function SidePanel({user,bal,onClose,onChange,onLogout}){
     if(Number(openSacco)>0) rows.push({account:"sacco",amount:Number(openSacco),type:"opening",description:"Opening balance",date:todayStr(),recorded_by:who});
     await recordMoney(rows); setSaving(false); rb();
   };
-  const doBank=async()=>{ const a=Number(amt); if(!a) return; setSaving(true);
+  const _doBank=async()=>{ const a=Number(amt); if(!a) return; setSaving(true);
     await recordMoney([{account:"cash",amount:-a,type:"bank",description:"Banked cash",date:todayStr(),recorded_by:who},{account:"sacco",amount:a,type:"bank",description:"Banked cash",date:todayStr(),recorded_by:who}]);
     setSaving(false); rb(); };
-  const doWithdraw=async()=>{ const a=Number(amt); if(!a) return; setSaving(true);
+  const _doWithdraw=async()=>{ const a=Number(amt); if(!a) return; setSaving(true);
     await recordMoney([{account:"sacco",amount:-a,type:"withdraw",description:"Withdrew to cash",date:todayStr(),recorded_by:who},{account:"cash",amount:a,type:"withdraw",description:"Withdrew to cash",date:todayStr(),recorded_by:who}]);
     setSaving(false); rb(); };
-  const doPartner=async()=>{ const a=Number(amt); if(!a) return; setSaving(true);
+  const _doPartner=async()=>{ const a=Number(amt); if(!a) return; setSaving(true);
     const short=who.split(" ")[0].toLowerCase(); const owedKey="owed_"+short;
     if(dir==="in") await recordMoney([{account:acc,amount:a,type:"partner_in",partner:who,description:`${who.split(" ")[0]} put in`,date:todayStr(),recorded_by:who}]);
     else if(dir==="out") await recordMoney([{account:acc,amount:-a,type:"partner_out",partner:who,description:`${who.split(" ")[0]} took out`,date:todayStr(),recorded_by:who}]);
     else await recordMoney([{account:acc,amount:-a,type:"partner_repay",partner:who,description:`Repaid ${who.split(" ")[0]}`,date:todayStr(),recorded_by:who},{account:owedKey,amount:-a,type:"partner_repay",partner:who,description:`Repaid ${who.split(" ")[0]}`,date:todayStr(),recorded_by:who}]);
     setSaving(false); rb(); };
+  const safe=fn=>async(...a)=>{ try{ await fn(...a); }catch(e){ setSaving(false); alert("Not saved. "+errMsg(e)); } };
+  const doOpening=safe(_doOpening), doBank=safe(_doBank), doWithdraw=safe(_doWithdraw), doPartner=safe(_doPartner);
   const total=bal.cash+bal.sacco;
   return (<>
     <div className="overlay" onClick={onClose}/>
@@ -51,7 +53,6 @@ export function SidePanel({user,bal,onClose,onChange,onLogout}){
       ):!bal.hasData?(
         <div className="qa">
           <div className="qa-title">Set opening balances</div>
-          <div style={{fontSize:11,color:"#8899AA",marginBottom:8}}>One time only. What do you have right now?</div>
           <input type="number" value={openCash} onChange={e=>setOpenCash(e.target.value)} placeholder="Cash at hand (KSh)"/>
           <input type="number" value={openSacco} onChange={e=>setOpenSacco(e.target.value)} placeholder="Bank balance (KSh)"/>
           <button className="btn-y" onClick={doOpening} disabled={saving} style={{width:"100%"}}>{saving?"Saving...":"Save"}</button>

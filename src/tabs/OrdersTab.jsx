@@ -244,8 +244,7 @@ export function OrdersTab({user,onMoney}){
         {subsDeletable(draft)&&subsDeletable(openOrder.suppliers)&&<button className="btn-r" onClick={()=>deleteOrder(openOrder,true)} style={{width:"100%",marginTop:12,padding:"11px",fontSize:14}}>Delete this order</button>}
         {draft.some(s=>s.status==="received")&&(()=>{ const depOnReceived=draft.filter(s=>s.status==="received").reduce((t,s)=>t+Number(s.deposit_paid||0),0); return (
           <div style={{background:"rgba(76,175,80,0.08)",border:"1px solid rgba(76,175,80,0.3)",borderRadius:8,padding:10,marginTop:10,fontSize:14,color:"#8899AA"}}>
-            <div style={{color:"#4CAF50",fontWeight:600,marginBottom:4}}>✓ Received items — log them as a sourcing trip in Stock</div>
-            {depOnReceived>0&&<div>Deposits of {fmtK(depOnReceived)} were already paid and recorded as money out. When you create the sourcing trip, record it as paid from the same account for the <strong>balance only</strong> ({fmtK(depOnReceived)} is already accounted), so you don't double-count.</div>}
+            <div style={{color:"#4CAF50",fontWeight:600,marginBottom:4}}>Received. Import it as a trip in Stock.</div>
           </div>
         );})()}
       </div>
@@ -255,7 +254,6 @@ export function OrdersTab({user,onMoney}){
   // ── LIST ──
   return (
     <div>
-      <div style={{fontSize:14,color:"#8899AA",marginBottom:12,lineHeight:1.5}}>Plan a buying trip. Open an order and add each supplier as its own block — items, deposit, and status handled right there. Each supplier acts on its own.</div>
       {orders.filter(orderIsEmpty).length>0&&<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,background:"rgba(232,164,91,0.08)",border:"1px solid rgba(232,164,91,0.3)",borderRadius:8,padding:"9px 12px",marginBottom:12,fontSize:14,color:"#E8A45B"}}><span>{orders.filter(orderIsEmpty).length} empty order{orders.filter(orderIsEmpty).length!==1?"s":""}</span><button className="btn-r" onClick={async()=>{ const em=orders.filter(orderIsEmpty); if(!confirm(`Delete ${em.length} empty order${em.length!==1?"s":""}?`)) return; for(const e of em){ try{ await sb.del("karu_orders",e.id); }catch(x){ console.error(x); } } await load(); }}>Delete empty</button></div>}
       <div style={{display:"flex",justifyContent:"flex-end",marginBottom:12}}><button className="btn-y" onClick={startNew} disabled={busy} style={{fontSize:15,padding:"9px 16px"}}>{busy?"...":"+ New Order"}</button></div>
       <div style={{display:"flex",gap:6,marginBottom:14}}>
