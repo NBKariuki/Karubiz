@@ -99,6 +99,16 @@ const Row = ({label,sub,value,color,bold}) => (
   </div>
 );
 
+function TypeSetter({item,onSave}){
+  const [v,setV]=useState(""); const [busy,setBusy]=useState(false);
+  return (
+    <div style={{display:"flex",gap:6,alignItems:"center",padding:"7px 0",borderBottom:"1px solid #101B36"}}>
+      <div style={{flex:1,minWidth:0,fontSize:14,color:"#E8E2D4",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{item}</div>
+      <input list="karu-rt-types" value={v} onChange={e=>setV(e.target.value)} placeholder="Type" style={{width:110,background:"transparent",border:"none",borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"6px 2px",color:"#E8E2D4",fontSize:14}}/>
+      <button disabled={busy||!v.trim()} onClick={async()=>{ setBusy(true); try{ await onSave(item,v); }catch(e){ alert("Not saved. "+errMsg(e)); } setBusy(false); }} style={{background:"none",border:"1px solid #5B73A3",borderRadius:100,color:v.trim()?"#F5C000":"#8A97A8",fontSize:13,padding:"4px 12px",cursor:"pointer",fontFamily:"inherit"}}>{busy?"...":"Save"}</button>
+    </div>);
+}
+
 export function ReportsTab({user,bal}){
   const [data,setData]=useState({sales:[],expenses:[],stock:[],losses:[]});
   const [loading,setLoading]=useState(true);
@@ -112,6 +122,7 @@ export function ReportsTab({user,bal}){
   const [tyErr,setTyErr]=useState("");
   const [sheet,setSheet]=useState(null);  // product type opened from the Sales section
   const [showAllTypes,setShowAllTypes]=useState(false);
+  const [untyped,setUntyped]=useState([]);  // item names that have no type yet
 
   useEffect(()=>{loadAll();},[]);
   const loadAll=async()=>{
@@ -169,6 +180,29 @@ export function ReportsTab({user,bal}){
     })();
     return ()=>{live=false;};
   },[period,tick]);
+
+  // Every item name sold without a type, across all dates, so none is hidden by the period filter.
+  useEffect(()=>{
+    if(sheet!=="Untyped") return;
+    let live=true;
+    sb.get("karu_v_sale_lines","select=item&product_type=eq.Untyped&order=item.asc&limit=1000").then(rows=>{
+      if(!live) return; const m={}; (rows||[]).forEach(r=>{ const k=String(r.item||"").trim(); if(k) m[k]=(m[k]||0)+1; });
+      setUntyped(Object.keys(m).sort((a,b)=>a.localeCompare(b)));
+    }).catch(()=>{});
+    return ()=>{live=false;};
+  },[sheet,tick]);
+  // Sets the type on the product with this name. If no product has the name (it was renamed or typed in by hand), a hidden
+  // catalogue entry is added so the name is grouped from now on. It does not appear in the sale search.
+  const saveType=async(item,type)=>{
+    const t=type.trim(); if(!t) return;
+    const k=item.trim().toLowerCase();
+    const prods=await sb.getAll("karu_products","select=id,name,product_type");
+    const hit=prods.filter(x=>String(x.name||"").trim().toLowerCase()===k);
+    if(hit.length) for(const x of hit) await sb.patch("karu_products",x.id,{product_type:t});
+    else await sb.post("karu_products",{name:item.trim(),category:"other",tags:"",default_cost:0,default_price:0,active:false,product_type:t,created_by:user.full_name});
+    setUntyped(l=>l.filter(n=>n!==item));
+    setTick(x=>x+1);
+  };
 
   const exportCSV=async(kind)=>{
     const esc=v=>{const s=v==null?"":String(v);return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};
@@ -369,7 +403,7 @@ export function ReportsTab({user,bal}){
                 <Spark vals={r.series.slice(-8)} color={col}/>
               </div>
               {pace&&<div style={{fontSize:12,color:"#8A97A8",marginTop:3}}>{pace}</div>}
-              {r.name==="Untyped"&&<div style={{fontSize:12,color:"#E8A45B",marginTop:3}}>Set a type in Product List to group these.</div>}
+              {r.name==="Untyped"&&<div style={{fontSize:12,color:"#E8A45B",marginTop:3}}>Tap to give these a type.</div>}
             </div>);
         })}
         {typeRows.length>6&&<button className="btn-g" onClick={()=>setShowAllTypes(v=>!v)} style={{width:"100%",fontSize:13,marginTop:8}}>{showAllTypes?"Show fewer":`Show all ${typeRows.length}`}</button>}
@@ -460,6 +494,11 @@ export function ReportsTab({user,bal}){
                 </>:<div style={{fontSize:14,color:"#8A97A8",padding:"6px 0"}}>No sales of this type in this period.</div>}
                 {r.series.length>0&&<Row label="Expected next 4 weeks" sub={r.series.length>1?`range ${fmt(Math.max(0,4*eU-sU))} to ${fmt(4*eU+sU)} units`:""} value={fmt(4*eU)+" units"}/>}
                 <Row label="Stock on hand" value={`${fmt(r.stockUnits)} unit${r.stockUnits===1?"":"s"}`} sub={r.ov?`worth ${fmtK(num(r.ov.stock_cost))} at cost`:""}/>
+                {r.name==="Untyped"&&untyped.length>0&&<>
+                  <div style={{fontSize:13,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.05em",margin:"16px 0 4px"}}>Give each a type</div>
+                  <datalist id="karu-rt-types">{typeRows.filter(x=>x.name!=="Untyped").map(x=><option key={x.name} value={x.name}/>)}</datalist>
+                  {untyped.map(n=><TypeSetter key={n} item={n} onSave={saveType}/>)}
+                </>}
                 {items.length>0&&<>
                   <div style={{fontSize:13,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.05em",margin:"16px 0 6px"}}>Items in this type</div>
                   <div style={{overflowX:"auto"}}>
