@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { errMsg, fmtK, isDirect, sb, todayStr } from "../lib";
-import { fmt, num, pctChange, pctDelta, ptsDelta, TONE, trendOf, pd, ds, addDays, clampDay, rangesFor, ewma, sdev, sumOf, weekStart, STATUS_COLOR, statusFor, planNote, reconSummary, causeLabel } from "../analytics";
+import { fmt, num, pctChange, pctDelta, ptsDelta, TONE, trendOf, pd, ds, addDays, clampDay, rangesFor, ewma, sdev, sumOf, weekStart, STATUS_COLOR, statusFor, planNote, reconSummary, causeLabel, breakEven, runwayWeeks, daysIn } from "../analytics";
 
 
 const PERIODS = [["week","7 days"],["month","Month"],["year","Year"],["all","All"]];
@@ -282,6 +282,35 @@ export function ReportsTab({user,bal,initialSection}){
         <Kpi label="Owed by customers" value={fmtK(num(snap.receivables))} color="#E8A45B" sub={`${num(snap.open_balances)} open balance${num(snap.open_balances)===1?"":"s"}`} onClick={()=>setDrill(drillOwed())}/>
         <Kpi label="Stock at cost" value={fmtK(stockCost)} color="#8899AA" sub={`Retail ${fmtK(stockRetail)}`}/>
       </div>
+      {(()=>{
+        const T=todayStr(), bk=breakEven(an.monthly,T); if(!bk.be) return null;
+        const [yy,mm,dd]=T.split("-").map(Number), left=daysIn(yy,mm)-dd+1;
+        const cm=an.monthly.find(r=>String(r.month).slice(0,7)===T.slice(0,7)); const soFar=cm?num(cm.invoiced):0;
+        const gap=Math.max(0,bk.be-soFar), wks=runwayWeeks(liquid,bk.overhead);
+        const keys=new Set(bk.keys); const cat={};
+        data.expenses.filter(e=>keys.has(String(e.date).slice(0,7))&&!isDirect(e.category)).forEach(e=>{ cat[e.category]=(cat[e.category]||0)+num(e.amount); });
+        const top=Object.entries(cat).sort(([,a],[,b])=>b-a).slice(0,6);
+        return <>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+            <Kpi label="Break-even sales" value={fmtK(bk.be)} color="#F5C000" sub={`This month ${fmtK(soFar)} (${Math.min(999,Math.round(soFar/bk.be*100))}%)`}/>
+            <Kpi label="Cash runway" value={`${Math.round(wks)} week${Math.round(wks)===1?"":"s"}`} color={wks<6?"#E85B5B":"#4CAF50"} sub="of expenses covered"/>
+          </div>
+          <More title="Break-even and runway">
+            <Row label="Overhead a month" sub={`average of ${bk.months} month${bk.months===1?"":"s"}`} value={fmtK(bk.overhead)} color="#E85B5B"/>
+            <Row label="Gross margin" value={(bk.margin*100).toFixed(1)+"%"}/>
+            <Row label="Break-even sales a month" value={fmtK(bk.be)} bold color="#F5C000"/>
+            <Row label="Sold so far this month" value={fmtK(soFar)}/>
+            {gap>0?<Row label="Still needed this month" sub={`about ${fmtK(gap/left)} a day for ${left} day${left===1?"":"s"}`} value={fmtK(gap)} color="#E8A45B"/>:<Row label="Break-even reached" sub={`${fmtK(soFar-bk.be)} above`} value="Yes" color="#4CAF50"/>}
+            <Row label="Cash and bank" value={fmtK(liquid)}/>
+            <Row label="Runway" value={`${wks.toFixed(1)} weeks`} bold color={wks<6?"#E85B5B":"#4CAF50"}/>
+            {bk.net<0&&<Row label="At the current loss" sub={`${fmtK(Math.abs(bk.net))} a month`} value={`${(liquid/Math.abs(bk.net)).toFixed(1)} months`} color="#E85B5B"/>}
+            {top.length>0&&<>
+              <div style={{fontSize:13,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.05em",margin:"14px 0 4px"}}>Where overhead goes</div>
+              {top.map(([c,v])=><Row key={c} label={c} value={fmtK(v/bk.months)}/>)}
+            </>}
+          </More>
+        </>;
+      })()}
       {(()=>{
         const rs=reconSummary(an.rec,todayStr()); if(!rs.count) return null;
         const sg=n=>(n>0?"+":n<0?"-":"")+fmt(Math.abs(n));

@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { can, fmtK, sb, todayStr } from "../lib";
-import { addDays, num, paceFrom, pctDelta, rangesFor, reconSummary, TONE, typeStatuses } from "../analytics";
+import { addDays, breakEven, runwayWeeks, num, paceFrom, pctDelta, rangesFor, reconSummary, TONE, typeStatuses } from "../analytics";
 
 const Card = ({children,onClick,style}) => <div className="card" onClick={onClick} style={{marginBottom:10,cursor:onClick?"pointer":"default",...style}}>{children}</div>;
 const Label = ({children}) => <div style={{fontSize:12,color:"#8899AA",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:4}}>{children}</div>;
@@ -14,8 +14,6 @@ function PaceChart({p}){
   const ticks=[1,10,20,p.n].filter((v,i,a)=>a.indexOf(v)===i&&v<=p.n);
   return (
     <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{display:"block"}}>
-      <defs><linearGradient id="kpFade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#F5C000" stopOpacity="0.30"/><stop offset="1" stopColor="#F5C000" stopOpacity="0"/></linearGradient></defs>
-      <polygon points={`${x(1).toFixed(1)},${(H-B).toFixed(1)} ${line(p.cur)} ${x(p.d).toFixed(1)},${(H-B).toFixed(1)}`} fill="url(#kpFade)"/>
       {band&&<polygon points={band} fill="rgba(139,153,170,0.16)"/>}
       {p.last&&<polyline points={line(p.last.curve)} fill="none" stroke="#6E7F99" strokeWidth="1.6" strokeDasharray="4 3" strokeLinejoin="round"/>}
       <polyline points={line(p.cur)} fill="none" stroke="#F5C000" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round"/>
@@ -47,7 +45,7 @@ export function HomeTab({user,tick,onOwed,goReports}){
       if(!manager) return;
       const [y,m]=T.split("-").map(Number); let sy=y, sm=m-3; if(sm<=0){ sm+=12; sy--; }
       const R=rangesFor("month",T);
-      const [sales,cur,prev,snap,ov,wk,rec]=await Promise.allSettled([
+      const [sales,cur,prev,snap,ov,wk,rec,mon]=await Promise.allSettled([
         sb.getAll("karu_v_sales_net",`select=d,invoiced&d=gte.${sy}-${String(sm).padStart(2,"0")}-01&order=d.asc,id.asc`),
         sb.rpc("karu_biz_period",{p_from:R.from,p_to:R.to}),
         sb.rpc("karu_biz_period",{p_from:R.pFrom,p_to:R.pTo}),
@@ -55,6 +53,7 @@ export function HomeTab({user,tick,onOwed,goReports}){
         sb.rpc("karu_type_overview",{p_today:T}),
         sb.get("karu_v_type_weekly",`select=*&week=gte.${addDays(T,-100)}&order=week.asc`),
         sb.get("karu_money","select=*&type=eq.reconciliation&order=date.desc&limit=500"),
+        sb.get("karu_v_biz_monthly","select=*&order=month.asc"),
       ]);
       const ok=r=>r.status==="fulfilled"?r.value:null;
       const p=ok(sales)?paceFrom(ok(sales),T):null;
@@ -63,10 +62,13 @@ export function HomeTab({user,tick,onOwed,goReports}){
       const L=[];
       const sn=ok(snap); let floor=15000; try{ const v=localStorage.getItem("karu_safety_floor"); if(v) floor=Number(v); }catch{}
       if(sn&&num(sn.cash)+num(sn.bank)+num(sn.petty)<floor) L.push({k:"cash",hot:true,text:"Cash and bank are below your safety floor.",go:()=>goReports("business")});
+      const bk=ok(mon)?breakEven(ok(mon),T):null;
+      if(sn&&bk&&bk.overhead>0){ const wks=runwayWeeks(num(sn.cash)+num(sn.bank)+num(sn.petty),bk.overhead); if(wks!==null&&wks<6) L.push({k:"runway",hot:true,text:`Cash and bank cover about ${Math.max(0,Math.round(wks))} week${Math.round(wks)===1?"":"s"} of expenses.`,go:()=>goReports("business")}); }
       if(owedInfo&&owedInfo.oldN) L.push({k:"aged",hot:true,text:`${owedInfo.oldN} balance${owedInfo.oldN===1?"":"s"} over 30 days old, ${fmtK(owedInfo.oldAmt)}.`,go:onOwed});
       const rs=ok(rec)?reconSummary(ok(rec),T):null;
       if(rs&&rs.count){ const ds=rs.daysSince("sacco"); if(ds!==null&&ds>=14) L.push({k:"recstale",text:`Bank was last reconciled ${ds} days ago.`,go:()=>goReports("business")}); }
       if(rs&&rs.thisM.abs>=1000&&rs.thisM.abs>rs.lastM.abs) L.push({k:"recgap",text:`Reconciliation gaps are ${fmtK(rs.thisM.abs)} this month, up from ${fmtK(rs.lastM.abs)} last month.`,go:()=>goReports("business")});
+      if(p&&p.est&&p.f>=0.3&&bk&&bk.be&&p.est<bk.be*0.95) L.push({k:"be",text:`This month is on pace for ${fmtK(p.est)}, below break-even of ${fmtK(bk.be)}.`,go:()=>goReports("business")});
       if(p&&p.est&&p.lastTotal&&p.f>=0.3&&p.est<p.lastTotal*0.85) L.push({k:"pace",text:`This month is on pace for ${fmtK(p.est)}, ${Math.round((1-p.est/p.lastTotal)*100)}% below last month.`,go:()=>goReports("sales")});
       const ts=ok(ov)&&ok(wk)?typeStatuses(ok(wk),ok(ov),T):[];
       const slow=ts.filter(t=>t.status==="Slow"||t.status==="Slowing").map(t=>t.name);

@@ -113,3 +113,19 @@ export function reconSummary(rows,today){
   const daysSince=acct=>lastDate[acct]?Math.round((pd(today)-pd(lastDate[acct]))/86400000):null;
   return {series,thisM:series[5],lastM:series[4],lastDate,causes,recent,daysSince,count:live.length};
 }
+
+// Break-even from the monthly profit view. Overhead = operating expenses (goods transport is already inside gross profit).
+// Uses the last 3 complete months; if there is none yet, the current month so far.
+export function breakEven(monthly,today){
+  const nowM=today.slice(0,7);
+  let base=(monthly||[]).filter(r=>String(r.month).slice(0,7)<nowM).slice(-3);
+  if(!base.length) base=(monthly||[]).slice(-1);
+  const n=base.length;
+  if(!n) return {overhead:0,margin:0,be:null,net:0,months:0,keys:[]};
+  const inv=sumOf(base.map(r=>num(r.invoiced))), gp=sumOf(base.map(r=>num(r.gross_profit)));
+  const overhead=sumOf(base.map(r=>num(r.expenses)))/n;
+  const margin=inv>0?gp/inv:0;
+  return {overhead,margin,be:margin>0&&overhead>0?overhead/margin:null,net:sumOf(base.map(r=>num(r.net_profit)))/n,months:n,keys:base.map(r=>String(r.month).slice(0,7))};
+}
+// Weeks of overhead covered by cash and bank.
+export const runwayWeeks = (liquid,overhead) => overhead>0?liquid/overhead*(52/12):null;
