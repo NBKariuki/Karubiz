@@ -14,6 +14,8 @@ function PaceChart({p}){
   const ticks=[1,10,20,p.n].filter((v,i,a)=>a.indexOf(v)===i&&v<=p.n);
   return (
     <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{display:"block"}}>
+      <defs><linearGradient id="kpFade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#F5C000" stopOpacity="0.30"/><stop offset="1" stopColor="#F5C000" stopOpacity="0"/></linearGradient></defs>
+      <polygon points={`${x(1).toFixed(1)},${(H-B).toFixed(1)} ${line(p.cur)} ${x(p.d).toFixed(1)},${(H-B).toFixed(1)}`} fill="url(#kpFade)"/>
       {band&&<polygon points={band} fill="rgba(139,153,170,0.16)"/>}
       {p.last&&<polyline points={line(p.last.curve)} fill="none" stroke="#6E7F99" strokeWidth="1.6" strokeDasharray="4 3" strokeLinejoin="round"/>}
       <polyline points={line(p.cur)} fill="none" stroke="#F5C000" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round"/>
@@ -32,11 +34,10 @@ export function HomeTab({user,tick,onOwed,goReports}){
   useEffect(()=>{
     let live=true; const T=todayStr(); let owedInfo=null;
     (async()=>{
-      try{
-        const q=manager?`select=total,voided&date=eq.${T}`:`select=total,voided&date=eq.${T}&served_by=eq.${encodeURIComponent(user.full_name)}`;
-        const rows=(await sb.get("karu_sales",q)).filter(s=>!s.voided);
+      if(!manager){ try{
+        const rows=(await sb.get("karu_sales",`select=total,voided&date=eq.${T}&served_by=eq.${encodeURIComponent(user.full_name)}`)).filter(s=>!s.voided);
         if(live) setToday({n:rows.length,total:rows.reduce((a,s)=>a+num(s.total),0)});
-      }catch{}
+      }catch{} }
       try{
         const rows=await sb.getAll("karu_sales","select=id,date,balance_due&balance_due=gt.0&voided=eq.false&order=date.asc,id.asc");
         const old=rows.filter(s=>String(s.date)<addDays(T,-30));
@@ -61,8 +62,8 @@ export function HomeTab({user,tick,onOwed,goReports}){
       // attention lines, most urgent first, three at most
       const L=[];
       const sn=ok(snap); let floor=15000; try{ const v=localStorage.getItem("karu_safety_floor"); if(v) floor=Number(v); }catch{}
-      if(sn&&num(sn.cash)+num(sn.bank)+num(sn.petty)<floor) L.push({k:"cash",text:"Cash and bank are below your safety floor.",go:()=>goReports("business")});
-      if(owedInfo&&owedInfo.oldN) L.push({k:"aged",text:`${owedInfo.oldN} balance${owedInfo.oldN===1?"":"s"} over 30 days old, ${fmtK(owedInfo.oldAmt)}.`,go:onOwed});
+      if(sn&&num(sn.cash)+num(sn.bank)+num(sn.petty)<floor) L.push({k:"cash",hot:true,text:"Cash and bank are below your safety floor.",go:()=>goReports("business")});
+      if(owedInfo&&owedInfo.oldN) L.push({k:"aged",hot:true,text:`${owedInfo.oldN} balance${owedInfo.oldN===1?"":"s"} over 30 days old, ${fmtK(owedInfo.oldAmt)}.`,go:onOwed});
       const rs=ok(rec)?reconSummary(ok(rec),T):null;
       if(rs&&rs.count){ const ds=rs.daysSince("sacco"); if(ds!==null&&ds>=14) L.push({k:"recstale",text:`Bank was last reconciled ${ds} days ago.`,go:()=>goReports("business")}); }
       if(rs&&rs.thisM.abs>=1000&&rs.thisM.abs>rs.lastM.abs) L.push({k:"recgap",text:`Reconciliation gaps are ${fmtK(rs.thisM.abs)} this month, up from ${fmtK(rs.lastM.abs)} last month.`,go:()=>goReports("business")});
@@ -82,11 +83,11 @@ export function HomeTab({user,tick,onOwed,goReports}){
   const d=pace&&pace.lastAt>0?pctDelta(pace.soFar,pace.lastAt):null;
   return (
     <div>
-      <Card>
-        <Label>{manager?"Sales today":"Your sales today"}</Label>
+      {!manager&&<Card>
+        <Label>Your sales today</Label>
         <div style={{fontSize:26,fontWeight:700,color:"#F5C000"}}>{today?fmtK(today.total):"..."}</div>
         <div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>{today?`${today.n} sale${today.n===1?"":"s"}`:""}</div>
-      </Card>
+      </Card>}
       {owed&&(manager||owed.n>0)&&(
         <Card onClick={onOwed}>
           <Label>{manager?"Owed by customers":"Balances to collect"}</Label>
@@ -94,7 +95,7 @@ export function HomeTab({user,tick,onOwed,goReports}){
           <div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>{manager?`${owed.n} open balance${owed.n===1?"":"s"}`:"Tap to collect"}</div>
         </Card>)}
       {manager&&pace&&(
-        <Card onClick={()=>goReports("sales")}>
+        <Card onClick={()=>goReports("sales")} style={{background:"linear-gradient(180deg,rgba(245,192,0,0.09),rgba(245,192,0,0.02))",borderColor:"rgba(245,192,0,0.22)"}}>
           <Label>This month</Label>
           <PaceChart p={pace}/>
           <div style={{display:"flex",gap:12,fontSize:12,color:"#8A97A8",margin:"4px 0 8px"}}>
@@ -107,7 +108,7 @@ export function HomeTab({user,tick,onOwed,goReports}){
           {pace.est&&<div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>On pace for about {fmtK(pace.est)}{pace.months>=2?` (${fmtK(pace.lo)} to ${fmtK(pace.hi)})`:""}.</div>}
         </Card>)}
       {lines.map(l=>(
-        <Card key={l.k} onClick={l.go} style={{borderLeft:"3px solid #E8A45B",padding:"12px 14px"}}>
+        <Card key={l.k} onClick={l.go} style={{borderLeft:`3px solid ${l.hot?"#E85B5B":"#E8A45B"}`,background:l.hot?"rgba(232,91,91,0.10)":"rgba(232,164,91,0.09)",padding:"12px 14px"}}>
           <div style={{fontSize:14,color:"#E8E2D4",lineHeight:1.4}}>{l.text}</div>
         </Card>))}
     </div>

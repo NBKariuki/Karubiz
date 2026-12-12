@@ -50,7 +50,7 @@ export const GS = () => (
     .strip{display:flex;justify-content:center;gap:16px;padding:6px 16px;background:#0A1128;border-bottom:1px solid #1A2A4A;font-size:12px}
     .strip span{color:#8899AA} .strip b{color:#F5C000;font-weight:600}
     .overlay{position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:100}
-    .panel{position:fixed;top:0;right:0;bottom:0;width:300px;max-width:88vw;background:#0A1128;border-left:1px solid #1A2A4A;z-index:101;overflow-y:auto;padding:20px 18px 40px}
+    .panel{position:fixed;top:0;right:0;bottom:0;width:320px;max-width:calc(92vw / 1.12);zoom:1.12;background:#0A1128;border-left:1px solid #1A2A4A;z-index:101;overflow-y:auto;padding:20px 18px 40px}
     .bal-row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #1A2A4A}
     .bal-row:last-child{border-bottom:none}
     .qa{background:transparent;border:none;border-bottom:1px solid #1A2A4A;border-radius:0;padding:6px 0 14px;margin-bottom:12px}
@@ -102,8 +102,8 @@ export const GS = () => (
     .layer-hd button{background:none;border:none;color:#8899AA;font-size:26px;cursor:pointer;line-height:1}
     .fab{position:fixed;right:14px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:60;display:flex;flex-direction:column;align-items:flex-end;gap:10px;transition:transform .2s,opacity .2s}
     .fab.off{transform:translateY(28px);opacity:0;pointer-events:none}
-    .fab-lg{background:#F5C000;color:#050A1F;border:none;border-radius:100px;padding:15px 22px;font-size:17px;font-weight:700;font-family:inherit;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,0.45)}
-    .fab-sm{background:#1A2A4A;color:#F5C000;border:1px solid #2E4472;border-radius:100px;padding:9px 15px;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,0.4)}
+    .fab-lg{background:#F5C000;color:#050A1F;border:none;border-radius:100px;padding:15px 22px;font-size:17px;font-weight:700;font-family:inherit;cursor:pointer;box-shadow:0 8px 22px rgba(245,192,0,0.38),0 3px 8px rgba(0,0,0,0.65)}
+    .fab-sm{background:#1A2A4A;color:#F5C000;border:1px solid #2E4472;border-radius:100px;padding:9px 15px;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer;box-shadow:0 6px 16px rgba(0,0,0,0.7),0 0 0 1px rgba(245,192,0,0.18),0 0 14px rgba(245,192,0,0.14)}
     @media (min-width:900px){ .fab{bottom:24px;right:24px} }
 
   `}</style>
