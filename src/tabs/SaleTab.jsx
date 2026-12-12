@@ -1,8 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, forwardRef, useImperativeHandle } from "react";
 import { BIZ, H, STAFF, bizPhones, can, defStaff, errMsg, fmtK, initials, lineSaved, parseMpesa, recordMoney, savedTotal, sb, stampCosts, todayStr, withinWindow } from "../lib";
 import { ProductSearch } from "../screens/ProductSearch";
 
-export function SaleTab({user,onMoney}){
+export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
   const [stockItems,setStockItems]=useState([]);
   const [wiz,setWiz]=useState(false); const [step,setStep]=useState(1);
   const [sms,setSms]=useState(""); const [parsed,setParsed]=useState(null); const [smsWarn,setSmsWarn]=useState("");
@@ -32,6 +32,15 @@ export function SaleTab({user,onMoney}){
   const [voidReason,setVoidReason]=useState(""); const [voidStaff,setVoidStaff]=useState(defStaff(user)); const [voiding,setVoiding]=useState(false);
   const [custCredit,setCustCredit]=useState(0); const [useCredit,setUseCredit]=useState(false);
   const [exchSale,setExchSale]=useState(null); const [exchItems,setExchItems]=useState([]); const [exchStaff,setExchStaff]=useState(defStaff(user)); const [exchReason,setExchReason]=useState(""); const [exchSaving,setExchSaving]=useState(false); const [exchErr,setExchErr]=useState("");
+  const [histQ,setHistQ]=useState("");
+  // The Home page and the floating buttons open these views.
+  useImperativeHandle(ref,()=>({
+    openNew:()=>openWiz(user.full_name),
+    openHistory:()=>{ setHistOpen(x=>({...x,[todayStr()]:true})); setShowHistory(true); loadHistory(); },
+    openOwed:()=>{ setShowPending(true); loadPendingSales(); },
+  }));
+  const layerOpen=!!(wiz||showHistory||showPending||receipt||saved||exchSale||voidSale);
+  useEffect(()=>{ if(onLayer) onLayer(layerOpen); },[layerOpen]);
 
   const loadPendingSales=async()=>{ try{ setPendingSales(await sb.get("karu_sales","select=*&balance_due=gt.0&voided=eq.false&order=created_at.desc")); }catch(e){console.error(e);} };
   const loadToday=async()=>{ try{ setTodaySales(await sb.get("karu_sales",`select=*&date=eq.${todayStr()}&order=created_at.desc`)); }catch(e){console.error(e);} };
@@ -279,7 +288,7 @@ export function SaleTab({user,onMoney}){
   };
 
   if(exchSale) return (
-    <div>
+    <div className="sale-layer">
       <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:14}}>
         <button className="btn-g" onClick={()=>setExchSale(null)} style={{fontSize:15}}>Back</button>
         <div style={{fontSize:17,fontWeight:600}}>{Number(exchSale.balance_due||0)>0?"Edit Sale":"Exchange"}</div>
@@ -320,7 +329,7 @@ export function SaleTab({user,onMoney}){
   );
 
   if(saved) return (
-    <div style={{textAlign:"center",padding:"40px 20px"}}>
+    <div className="sale-layer" style={{textAlign:"center",padding:"40px 20px"}}>
       <div style={{fontSize:48,marginBottom:16}}>✅</div>
       <div style={{fontSize:18,fontWeight:600,marginBottom:8}}>Sale Recorded</div>
       <div style={{color:"#8899AA",fontSize:16,marginBottom:4}}>{saved.customer_name}</div>
@@ -333,7 +342,7 @@ export function SaleTab({user,onMoney}){
   );
 
   if(receipt) return (
-    <div>
+    <div className="sale-layer">
       <div className="rcpt">
         <div className="rcpt-hd"><div className="rcpt-logo">{BIZ.name}</div><div className="rcpt-sub">{BIZ.address}</div><div className="rcpt-sub">{bizPhones()}</div></div>
         <div className="rcpt-row"><span className="l">Receipt</span><span className="v">{receipt.receipt_no}</span></div>
@@ -370,15 +379,16 @@ export function SaleTab({user,onMoney}){
     </div>
   );
 
+  const hq=histQ.trim().toLowerCase();
+  const histShown=histSales.filter(s=>(can(user,"reports")||s.served_by===user.full_name)&&(!hq||String(s.customer_name||"").toLowerCase().includes(hq)||String(s.receipt_no||"").toLowerCase().includes(hq)));
   const liveToday=todaySales.filter(s=>!s.voided); const todayTot=liveToday.reduce((a,s)=>a+Number(s.amount_paid||s.total),0);
 
   return (
     <div>
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",background:"#0A1128",border:"1px solid #1A2A4A",borderRadius:8,padding:"10px 12px",marginBottom:10}}>
-        <div><div style={{fontSize:13,color:"#8899AA",textTransform:"uppercase",letterSpacing:"0.05em"}}>Today</div><div style={{fontSize:16,fontWeight:600,color:"#FFFFFF"}}>{liveToday.length} sale{liveToday.length!==1?"s":""} · <span style={{color:"#F5C000"}}>{fmtK(todayTot)}</span></div></div>
-        <button className="btn-g" onClick={()=>{setShowHistory(x=>!x);if(!showHistory)loadHistory();}} style={{fontSize:14,padding:"6px 12px"}}>{showHistory?"Hide":"History"}</button>
-      </div>
       {showHistory&&(
+        <div className="sale-layer">
+        <div className="layer-hd"><span>Sales history</span><button onClick={()=>{setShowHistory(false);setVoidSale(null);setVoidReason("");}}>×</button></div>
+        {!voidSale&&<input value={histQ} onChange={e=>setHistQ(e.target.value)} placeholder="Search customer or receipt" style={{width:"100%",background:"transparent",border:"none",borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"9px 2px",color:"#E8E2D4",fontSize:15,marginBottom:12}}/>}
         <div style={{background:"#0A1128",border:"1px solid #1A2A4A",borderRadius:8,padding:12,marginBottom:14}}>
           {voidSale?(
             <div>
@@ -390,8 +400,7 @@ export function SaleTab({user,onMoney}){
             </div>
           ):(
             <div>
-              <div style={{fontSize:13,color:"#8899AA",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:8}}>Recent sales</div>
-              {histSales.length===0?<div style={{color:"#8A97A8",fontSize:15}}>No sales yet.</div>:(()=>{
+                            {histShown.length===0?<div style={{color:"#8A97A8",fontSize:15}}>No sales found.</div>:(()=>{
                 // Row renderer for one sale (keeps all actions)
                 const saleRow=(s)=>(
                   <div key={s.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:"1px solid #101B36",opacity:s.voided?0.45:1}}>
@@ -405,7 +414,7 @@ export function SaleTab({user,onMoney}){
                 const now=new Date(); const curMonth=now.toISOString().slice(0,7); const curYear=String(now.getFullYear());
                 // Group sales by day
                 const days={};
-                histSales.forEach(s=>{ if(!days[s.date])days[s.date]=[]; days[s.date].push(s); });
+                histShown.forEach(s=>{ if(!days[s.date])days[s.date]=[]; days[s.date].push(s); });
                 // Classify each day into: current month (show as days), past month this year (fold into month), past year (fold into year)
                 const currentMonthDays=[]; const monthGroups={}; const yearGroups={};
                 Object.keys(days).sort((a,b)=>b.localeCompare(a)).forEach(date=>{
@@ -475,13 +484,13 @@ export function SaleTab({user,onMoney}){
             </div>
           )}
         </div>
+        </div>
       )}
-      {pendingSales.length>0&&(
-        <div style={{background:"rgba(232,164,91,0.08)",border:"1px solid rgba(232,164,91,0.4)",borderRadius:8,padding:12,marginBottom:14}}>
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",cursor:"pointer"}} onClick={()=>setShowPending(x=>!x)}>
-            <div><span style={{color:"#E8A45B",fontWeight:600,fontSize:15}}>Pending Balances</span><span style={{background:"rgba(232,164,91,0.2)",color:"#E8A45B",fontSize:13,padding:"2px 8px",borderRadius:100,marginLeft:8}}>{pendingSales.length}</span></div>
-            <span style={{color:"#E8A45B"}}>{showPending?"▲":"▼"}</span>
-          </div>
+      {showPending&&(
+        <div className="sale-layer">
+        <div className="layer-hd"><span>Owed by customers</span><button onClick={()=>{setShowPending(false);setAddPaySale(null);}}>×</button></div>
+        {pendingSales.length===0&&<div style={{color:"#8A97A8",fontSize:15}}>Nothing owed.</div>}
+        <div>
           {showPending&&(
             <div style={{marginTop:10}}>
               {addPaySale?(
@@ -523,11 +532,8 @@ export function SaleTab({user,onMoney}){
             </div>
           )}
         </div>
+        </div>
       )}
-
-      <div style={{marginTop:6}}>
-        <button className="btn-y" onClick={()=>openWiz(user.full_name)} style={{width:"100%",padding:16,fontSize:18}}>+ New Sale</button>
-      </div>
 
       {wiz&&(
         <div className="wiz-overlay">
@@ -640,5 +646,4 @@ export function SaleTab({user,onMoney}){
       )}
     </div>
   );
-}
-
+});

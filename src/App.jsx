@@ -1,16 +1,19 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { ROLES, authIfNeeded, authRestore, authSignOut, can, fetchBalances, loadBiz, loadTeam } from "./lib";
 import { GS } from "./styles";
 import { LoginScreen } from "./screens/LoginScreen";
 import { SidePanel } from "./screens/SidePanel";
 import { SaleTab } from "./tabs/SaleTab";
+import { HomeTab } from "./tabs/HomeTab";
+import { Fab } from "./screens/Fab";
 import { StockTab } from "./tabs/StockTab";
 import { LedgerTab } from "./tabs/LedgerTab";
 import { ExpensesTab } from "./tabs/ExpensesTab";
 import { ReportsTab } from "./tabs/ReportsTab";
 
 export default function App() {
-  const [user,setUser]=useState(null); const [tab,setTab]=useState("sale");
+  const [user,setUser]=useState(null); const [tab,setTab]=useState("home");
+  const saleRef=useRef(null); const [layerOpen,setLayerOpen]=useState(false); const [homeTick,setHomeTick]=useState(0); const [reportsSection,setReportsSection]=useState("business");
   const [bal,setBal]=useState({cash:0,sacco:0,hasData:false});
   const [panel,setPanel]=useState(false);
   const [lapsed,setLapsed]=useState(false);
@@ -39,13 +42,15 @@ export default function App() {
     return ()=>{ events.forEach(e=>window.removeEventListener(e,onAct)); clearInterval(iv); };
   },[user,touch]);
   const doLogout=useCallback(()=>{ try{ localStorage.removeItem("karu_session"); }catch{} authSignOut(); setUser(null); setPanel(false); },[]);
+  const firstLayer=useRef(true);
+  useEffect(()=>{ if(firstLayer.current){ firstLayer.current=false; return; } if(!layerOpen) setHomeTick(t=>t+1); },[layerOpen]);
   const refreshBal=useCallback(async()=>{ setBal(await fetchBalances()); },[]);
   useEffect(()=>{ if(user) refreshBal(); },[user,refreshBal]);
   useEffect(()=>{ if(!user){ setTeamReady(false); return; } let live=true; Promise.all([loadTeam(user),loadBiz()]).then(()=>{ if(live) setTeamReady(true); }); return ()=>{ live=false; }; },[user]);
   if(!user) return <LoginScreen onLogin={u=>{setUser(u);setLapsed(false);}} lapsed={lapsed}/>;
   if(!teamReady) return <><GS/><div style={{padding:40,textAlign:"center",color:"#8A97A8",fontSize:14}}>Loading...</div></>;
   // Attendants only see the Sale tab; others see tabs they have perms for
-  const tabs=[["sale","Sale","💰","sale"],["stock","Stock","📦","stock"],["expenses","Expenses","🧾","expenses"],["ledger","Ledger","📒","money"],["reports","Reports","📊","reports"]].filter(([,,,perm])=>can(user,perm));
+  const tabs=[["home","Home","🏠","sale"],["stock","Stock","📦","stock"],["expenses","Expenses","🧾","expenses"],["ledger","Ledger","📒","money"],["reports","Reports","📊","reports"]].filter(([,,,perm])=>can(user,perm));
   const activeTab = tabs.some(t=>t[0]===tab)?tab:tabs[0][0];
   return (<><GS/>
     <div className="shell">
@@ -55,13 +60,15 @@ export default function App() {
         <button onClick={()=>setPanel(true)} style={{background:"none",border:"1px solid #1A2A4A",borderRadius:6,color:"#F5C000",padding:"5px 10px",fontSize:16,cursor:"pointer",lineHeight:1}}>☰</button>
       </div>
       <div style={{padding:16}}>
-        {activeTab==="sale"&&<SaleTab user={user} onMoney={refreshBal}/>}
+        {activeTab==="home"&&<HomeTab user={user} tick={homeTick} onOwed={()=>saleRef.current&&saleRef.current.openOwed()} goReports={sec=>{setReportsSection(sec);setTab("reports");}}/>}
         {activeTab==="stock"&&<StockTab user={user} onMoney={refreshBal}/>}
         {activeTab==="ledger"&&<LedgerTab user={user} onMoney={refreshBal} bal={bal} onChange={refreshBal}/>}
         {activeTab==="expenses"&&<ExpensesTab user={user} onMoney={refreshBal}/>}
-        {activeTab==="reports"&&<ReportsTab user={user} bal={bal}/>}
+        {activeTab==="reports"&&<ReportsTab key={reportsSection} user={user} bal={bal} initialSection={reportsSection}/>}
       </div>
     </div>
+    <SaleTab ref={saleRef} user={user} onMoney={refreshBal} onLayer={setLayerOpen}/>
+    <Fab show={!layerOpen&&!panel} onNew={()=>saleRef.current&&saleRef.current.openNew()} onHistory={()=>saleRef.current&&saleRef.current.openHistory()}/>
     {panel&&<SidePanel user={user} bal={bal} onClose={()=>setPanel(false)} onChange={refreshBal} onLogout={doLogout}/>}
     <nav className="nav">{tabs.map(([id,label,icon])=>(
       <button key={id} className={`nav-btn${activeTab===id?" on":""}`} onClick={()=>setTab(id)}><span className="ni">{icon}</span>{label}</button>

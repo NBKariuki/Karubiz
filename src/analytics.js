@@ -1,0 +1,95 @@
+// Shared helpers for the Reports tab and the Home page.
+// ---------- small helpers ----------
+export const fmt = n => Math.round(Number(n)||0).toLocaleString();
+export const num = v => Number(v)||0;
+export const pctChange = (cur,prev) => { cur=num(cur); prev=num(prev); if(prev===0) return cur===0?0:null; return (cur-prev)/Math.abs(prev)*100; };
+// Returns {text,tone} for a change. tone: good, bad or flat. upGood says whether a rise is good news.
+export const pctDelta = (cur,prev,upGood=true) => {
+  const p=pctChange(cur,prev);
+  if(p===null) return {text:"New",tone:"flat"};
+  if(Math.abs(p)<0.5) return {text:"No change",tone:"flat"};
+  return {text:(p>0?"+":"")+p.toFixed(0)+"%",tone:(p>0)===upGood?"good":"bad"};
+};
+export const ptsDelta = (cur,prev,upGood=true) => {
+  const d=cur-prev; if(Math.abs(d)<0.05) return {text:"No change",tone:"flat"};
+  return {text:(d>0?"+":"")+d.toFixed(1)+" pts",tone:(d>0)===upGood?"good":"bad"};
+};
+export const TONE = {good:"#4CAF50",bad:"#E85B5B",flat:"#8A97A8"};
+export const trendOf = vals => { if(!vals||vals.length<2) return null; const last=vals[vals.length-1]; const prior=vals.slice(0,-1); const m=prior.reduce((a,b)=>a+b,0)/prior.length; const d=(last-m)/(Math.abs(m)||1); return d>0.1?"Rising":d<-0.1?"Falling":"Steady"; };
+
+// Dates are plain YYYY-MM-DD strings, matching how the app stamps records.
+export const pd = s => { const [y,m,d]=s.split("-").map(Number); return new Date(Date.UTC(y,m-1,d)); };
+export const ds = dt => dt.toISOString().slice(0,10);
+export const addDays = (s,n) => { const d=pd(s); d.setUTCDate(d.getUTCDate()+n); return ds(d); };
+export const clampDay = (y,m,d) => { const last=new Date(Date.UTC(y,m,0)).getUTCDate(); return ds(new Date(Date.UTC(y,m-1,Math.min(d,last)))); };
+export function rangesFor(period,today){
+  const [y,m,d]=today.split("-").map(Number);
+  if(period==="week") return {from:addDays(today,-6),to:today,pFrom:addDays(today,-13),pTo:addDays(today,-7),label:"the last 7 days, against the 7 days before"};
+  if(period==="month"){ const pm=m===1?12:m-1, py=m===1?y-1:y; return {from:clampDay(y,m,1),to:today,pFrom:clampDay(py,pm,1),pTo:clampDay(py,pm,d),label:`days 1 to ${d} of this month, against the same days last month`}; }
+  if(period==="year") return {from:`${y}-01-01`,to:today,pFrom:`${y-1}-01-01`,pTo:clampDay(y-1,m,d),label:"this year so far, against the same days last year"};
+  return {from:"2000-01-01",to:today,pFrom:null,pTo:null,label:"all time"};
+}
+export const ewma = (vals,a=0.4) => { if(!vals.length) return 0; let e=vals[0]; for(let i=1;i<vals.length;i++) e=a*vals[i]+(1-a)*e; return e; };
+export const sdev = vals => { if(vals.length<2) return 0; const m=vals.reduce((x,y)=>x+y,0)/vals.length; return Math.sqrt(vals.reduce((t,v)=>t+(v-m)**2,0)/(vals.length-1)); };
+export const sumOf = a => a.reduce((x,y)=>x+y,0);
+export const weekStart = str => addDays(str,-((pd(str).getUTCDay()+6)%7)); // weeks start on Monday
+export const STATUS_COLOR = {Slow:"#E85B5B",Slowing:"#E8A45B",Rising:"#4CAF50",Normal:"#8A97A8"};
+// Status from the last few weeks against the weeks before them (equal-sized windows) and from how long since the last sale
+// against the usual gap between sales. Uses whatever history exists.
+export function statusFor(ov,series){
+  const k=Math.min(4,Math.floor(series.length/2));
+  const ch=k>=1&&sumOf(series.slice(-2*k,-k))>0?(sumOf(series.slice(-k))-sumOf(series.slice(-2*k,-k)))/sumOf(series.slice(-2*k,-k)):null;
+  const gr=ov&&num(ov.usual_gap)>0&&ov.days_since!=null?num(ov.days_since)/num(ov.usual_gap):null;
+  if((ch!==null&&ch<=-0.4)||(gr!==null&&gr>=3)) return "Slow";
+  if((ch!==null&&ch<=-0.2)||(gr!==null&&gr>=2)) return "Slowing";
+  if(ch!==null&&ch>=0.2) return "Rising";
+  if(ch===null&&gr===null) return null;
+  return "Normal";
+}
+export function planNote(status,cover,stockUnits,selling){
+  if(selling&&stockUnits<=0) return "Out of stock. Sales may be lost until the next order.";
+  if((status==="Slow"||status==="Slowing")&&cover!==null&&cover>8) return "Selling slower and plenty in stock. Hold the next order, and promote it or bundle it with a strong type.";
+  if(status==="Slow"||status==="Slowing") return "Selling slower than usual. Promote it and follow up open quotes before ordering more.";
+  if(status==="Rising"&&cover!==null&&cover<4) return "Selling faster than usual and stock is getting low. Check the next order.";
+  if(cover!==null&&cover<3) return "Stock is low against the sales pace. Plan the next order.";
+  return "Steady. No action needed.";
+}
+
+export const daysIn = (y,m) => new Date(Date.UTC(y,m,0)).getUTCDate();
+
+// Running sales through the month: this month so far, last month, the usual range of the previous months,
+// and where the month is likely to finish if it follows the usual shape. rows = [{d, invoiced}] from the last few months.
+export function paceFrom(rows,today){
+  const [y,m,d]=today.split("-").map(Number);
+  const daily={}; rows.forEach(r=>{ const k=String(r.d).slice(0,10); daily[k]=(daily[k]||0)+num(r.invoiced); });
+  const key=(yy,mm,day)=>`${yy}-${String(mm).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+  const curve=(yy,mm)=>{ const n=daysIn(yy,mm); let c=0; const a=[]; for(let day=1;day<=n;day++){ c+=daily[key(yy,mm,day)]||0; a.push(c); } return a; };
+  const at=(c,day)=>c[Math.min(day,c.length)-1];
+  const n=daysIn(y,m);
+  const cur=curve(y,m).slice(0,d);
+  const prev=[]; let py=y, pm=m;
+  for(let k=0;k<3;k++){ pm--; if(pm===0){ pm=12; py--; } const c=curve(py,pm); if(c[c.length-1]>0) prev.push({y:py,m:pm,curve:c}); }
+  const last=prev.length&&prev[0].y*12+prev[0].m===y*12+m-1?prev[0]:null;
+  const soFar=cur[d-1]||0;
+  const lastAt=last?at(last.curve,d):null;
+  const fracs=prev.map(p=>at(p.curve,d)/p.curve[p.curve.length-1]).filter(f=>isFinite(f)&&f>0);
+  const f=fracs.length?sumOf(fracs)/fracs.length:null;
+  const ok=f!==null&&f>=0.1;
+  const est=ok?soFar/f:null;
+  const lo=ok?soFar/Math.max(...fracs):null, hi=ok?soFar/Math.min(...fracs):null;
+  const band=prev.length>=2?Array.from({length:n},(_,i)=>{ const v=prev.map(p=>at(p.curve,i+1)); return [Math.min(...v),Math.max(...v)]; }):null;
+  return {d,n,cur,last,lastAt,soFar,est,lo,hi,f,band,months:prev.length,lastTotal:last?last.curve[last.curve.length-1]:null};
+}
+
+// Status and weeks of stock for each product type, from the weekly view and the overview function.
+export function typeStatuses(weekly,overview,today){
+  const first=weekly.reduce((mn,r)=>{ const w=String(r.week).slice(0,10); return !mn||w<mn?w:mn; },null);
+  const weeks=[]; for(let w=addDays(weekStart(today),-7);weeks.length<12&&first&&w>=first;w=addDays(w,-7)) weeks.unshift(w);
+  const wmap=new Map(weekly.map(r=>[String(r.week).slice(0,10)+"|"+r.product_type,r]));
+  const ov=Object.fromEntries(overview.map(t=>[t.type,t]));
+  return [...new Set(weekly.map(r=>r.product_type))].filter(n=>n!=="Untyped").map(name=>{
+    const series=weeks.map(w=>{ const r=wmap.get(w+"|"+name); return r?num(r.units):0; });
+    const o=ov[name]||null, recent=series.slice(-4), rate=recent.length?sumOf(recent)/recent.length:0, stock=o?num(o.stock_units):0;
+    return {name,status:statusFor(o,series),cover:rate>0?stock/rate:null,stock,rate};
+  });
+}
