@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { errMsg, fmtK, isDirect, sb, todayStr } from "../lib";
-import { fmt, num, pctChange, pctDelta, ptsDelta, TONE, trendOf, pd, ds, addDays, clampDay, rangesFor, ewma, sdev, sumOf, weekStart, STATUS_COLOR, statusFor, planNote } from "../analytics";
+import { fmt, num, pctChange, pctDelta, ptsDelta, TONE, trendOf, pd, ds, addDays, clampDay, rangesFor, ewma, sdev, sumOf, weekStart, STATUS_COLOR, statusFor, planNote, reconSummary, causeLabel } from "../analytics";
 
 
 const PERIODS = [["week","7 days"],["month","Month"],["year","Year"],["all","All"]];
@@ -93,14 +93,15 @@ export function ReportsTab({user,bal,initialSection}){
     (async()=>{
       try{
         const R=rangesFor(period,todayStr());
-        const [cur,prev,snap,snapPrev,monthly]=await Promise.all([
+        const [cur,prev,snap,snapPrev,monthly,rec]=await Promise.all([
           sb.rpc("karu_biz_period",{p_from:R.from,p_to:R.to}),
           R.pFrom?sb.rpc("karu_biz_period",{p_from:R.pFrom,p_to:R.pTo}):Promise.resolve(null),
           sb.rpc("karu_biz_snapshot",{p_asof:R.to}),
           R.pTo?sb.rpc("karu_biz_snapshot",{p_asof:R.pTo}):Promise.resolve(null),
           sb.get("karu_v_biz_monthly","select=*&order=month.asc"),
+          sb.get("karu_money","select=*&type=eq.reconciliation&order=date.desc&limit=500").catch(()=>[]),
         ]);
-        if(live){ setAn({cur,prev,snap,snapPrev,monthly:monthly||[],R}); setAnErr(""); }
+        if(live){ setAn({cur,prev,snap,snapPrev,monthly:monthly||[],rec:rec||[],R}); setAnErr(""); }
       }catch(e){
         if(live){ const m=errMsg(e); setAnErr(/could not find|does not exist|karu_biz|karu_v_/i.test(m)?"Analytics are not installed yet. Run KARU_ANALYTICS_V1.sql in the Supabase SQL editor, then refresh.":m); }
       }
@@ -281,6 +282,32 @@ export function ReportsTab({user,bal,initialSection}){
         <Kpi label="Owed by customers" value={fmtK(num(snap.receivables))} color="#E8A45B" sub={`${num(snap.open_balances)} open balance${num(snap.open_balances)===1?"":"s"}`} onClick={()=>setDrill(drillOwed())}/>
         <Kpi label="Stock at cost" value={fmtK(stockCost)} color="#8899AA" sub={`Retail ${fmtK(stockRetail)}`}/>
       </div>
+      {(()=>{
+        const rs=reconSummary(an.rec,todayStr()); if(!rs.count) return null;
+        const sg=n=>(n>0?"+":n<0?"-":"")+fmt(Math.abs(n));
+        const ds=rs.daysSince("sacco"); const since=ds===null?"never":ds===0?"today":`${ds} day${ds===1?"":"s"} ago`;
+        const ACCT={cash:"Cash",sacco:"Bank",petty:"Petty"};
+        const dl=prev=>rs.lastM.abs>0||rs.thisM.abs>0?pctDelta(rs.thisM.abs,rs.lastM.abs,false):null;
+        return <>
+          <div style={{marginBottom:10}}><Kpi label="Reconciliation gap" value={fmtK(rs.thisM.abs)} color="#E8A45B" delta={dl()} spark={rs.series.slice(0,5).map(x=>x.abs)} sub={`Net ${rs.thisM.net>=0?"+":"-"}${fmtK(Math.abs(rs.thisM.net))} this month. Bank last reconciled ${since}.`}/></div>
+          <More title="Reconciliation history">
+            <div style={{overflowX:"auto"}}>
+              <table style={{width:"100%",borderCollapse:"collapse",fontSize:13,minWidth:340}}>
+                <thead><tr>{["Month","Cash","Bank","Petty","Net"].map(h=><th key={h} style={{textAlign:h==="Month"?"left":"right",padding:"4px 4px 8px",color:"#AEB9C7",fontWeight:600,borderBottom:"1px solid #1A2A4A"}}>{h}</th>)}</tr></thead>
+                <tbody>{[...rs.series].reverse().map(r=>(
+                  <tr key={r.month} style={{borderBottom:"1px solid #0F1A3A"}}>
+                    <td style={{padding:"7px 4px",color:"#E8E2D4"}}>{r.month}</td>
+                    {[r.cash,r.sacco,r.petty,r.net].map((v,i)=><td key={i} style={{textAlign:"right",padding:"7px 4px",color:v===0?"#8A97A8":i===3?"#F5C000":"#E8E2D4",fontWeight:i===3?600:400}}>{v===0?"0":sg(v)}</td>)}
+                  </tr>))}</tbody>
+              </table>
+            </div>
+            <div style={{fontSize:13,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.05em",margin:"14px 0 4px"}}>What the gaps were for</div>
+            {Object.entries(rs.causes).sort(([,a],[,b])=>Math.abs(b)-Math.abs(a)).map(([c,v])=><Row key={c} label={c==="none"?"No cause recorded":causeLabel(c)} value={(v>0?"+":v<0?"-":"")+fmtK(Math.abs(v))} color={c==="none"?"#E8A45B":undefined}/>)}
+            <div style={{fontSize:13,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.05em",margin:"14px 0 4px"}}>Recent</div>
+            {rs.recent.map((r,i)=><Row key={i} label={`${ACCT[r.account]||r.account} · ${String(r.date||r.created_at||"").slice(5,10)}`} sub={[String(r.ref||"").startsWith("cause:")?causeLabel(String(r.ref).slice(6)):null,(String(r.description||"").match(/^Reconciliation(?: \([^)]*\))?:?\s*(.*)$/)||[])[1]].filter(Boolean).join(": ")} value={(num(r.amount)>0?"+":"-")+fmtK(Math.abs(num(r.amount)))} color={num(r.amount)>0?"#4CAF50":"#E85B5B"}/>)}
+          </More>
+        </>;
+      })()}
       <More title="Profit breakdown">
         <Row label="Sales (invoiced)" value={fmtK(num(cur.invoiced))}/>
         <Row label="Cost of goods sold" sub="includes goods transport" value={"-"+fmtK(num(cur.cogs))} color="#E8A45B"/>

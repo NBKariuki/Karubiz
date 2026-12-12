@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { RECON_CAUSES, causeLabel } from "../analytics";
 import { BIZ, EXP_CATS, EXP_LEGACY, PARTNERS, bizPhones, can, firstName, fmtK, isDirect, logAudit, makeAvgCost, partnerKey, errMsg, recordMoney, saleCost, sb, shareOf, sumDirect, todayStr } from "../lib";
 import { LoansTab } from "../tabs/LoansTab";
 import { ActBox } from "../screens/ActBox";
@@ -23,7 +24,7 @@ export function LedgerTab({user,onMoney,bal,onChange}){
   const [inKind,setInKind]=useState("loan");
   const [pcNote,setPcNote]=useState(""); const [pcCat,setPcCat]=useState("Transport"); const [pcFrom,setPcFrom]=useState("cash");
   const [incAcct,setIncAcct]=useState("sacco"); const [incNote,setIncNote]=useState(""); const [undoing,setUndoing]=useState(null);
-  const [recAcct,setRecAcct]=useState("sacco"); const [recActual,setRecActual]=useState(""); const [recReason,setRecReason]=useState("");
+  const [recAcct,setRecAcct]=useState("sacco"); const [recActual,setRecActual]=useState(""); const [recReason,setRecReason]=useState(""); const [recCause,setRecCause]=useState("");
 
   const [pl,setPl]=useState({sales:[],stock:[],expenses:[],losses:[]});
   const load=async()=>{ setLoading(true); try{
@@ -67,7 +68,7 @@ export function LedgerTab({user,onMoney,bal,onChange}){
   const PETTY_CATS=["Transport","Airtime","Refreshments","Cleaning","Supplies","Other"];
 
   // ── Actions ──
-  const rb=()=>{setAmt("");setAct(null);setPcNote("");setRecActual("");setRecReason("");setIncNote("");};
+  const rb=()=>{setAmt("");setAct(null);setPcNote("");setRecActual("");setRecReason("");setRecCause("");setIncNote("");};
   const _doBank=async()=>{ const a=Number(amt); if(!a)return; setSaving(true);
     await recordMoney([{account:"cash",amount:-a,type:"bank",description:"Banked cash",date:todayStr(),recorded_by:who},{account:"sacco",amount:a,type:"bank",description:"Banked cash",date:todayStr(),recorded_by:who}]);
     setSaving(false); rb(); refreshAll(); };
@@ -125,10 +126,10 @@ export function LedgerTab({user,onMoney,bal,onChange}){
     await sb.post("karu_expenses",{date:todayStr(),category:"Petty cash",description:`${pcCat}: ${pcNote}`,amount:a,recorded_by:who,paid_from:"petty"});
     setSaving(false); rb(); refreshAll(); };
   const _doReconcile=async()=>{ const cur=recAcct==="cash"?bal.cash:recAcct==="petty"?bal.petty:bal.sacco; const diff=Number(recActual)-cur;
-    if(recActual===""){alert("Enter actual balance.");return;} if(diff===0){alert("No difference.");return;} if(!recReason.trim()){alert("Reason required.");return;}
+    if(recActual===""){alert("Enter actual balance.");return;} if(diff===0){alert("No difference.");return;} if(!recCause){alert("Pick what the gap was for.");return;}
     setSaving(true);
-    await recordMoney({account:recAcct,amount:diff,type:"reconciliation",description:`Reconciliation: ${recReason}`,date:todayStr(),recorded_by:user.full_name});
-    await logAudit({trip_no:null,record_id:null,action:"reconcile",field_changed:recAcct.toUpperCase(),old_value:String(Math.round(cur)),new_value:String(Math.round(Number(recActual))),reason:recReason,changed_by:user.full_name});
+    await recordMoney({account:recAcct,amount:diff,type:"reconciliation",description:`Reconciliation (${causeLabel(recCause)})${recReason.trim()?": "+recReason.trim():""}`,ref:"cause:"+recCause,date:todayStr(),recorded_by:user.full_name});
+    await logAudit({trip_no:null,record_id:null,action:"reconcile",field_changed:recAcct.toUpperCase(),old_value:String(Math.round(cur)),new_value:String(Math.round(Number(recActual))),reason:recReason.trim()||causeLabel(recCause),changed_by:user.full_name});
     setSaving(false); rb(); refreshAll(); };
   const _doIncome=async()=>{ const a=Number(amt); if(!a||a<=0){alert("Enter an amount.");return;} if(!incNote.trim()){alert("Say what it is.");return;} setSaving(true);
     await recordMoney({account:incAcct,amount:a,type:"income",description:`Income: ${incNote.trim()}`,date:todayStr(),recorded_by:who});
@@ -221,7 +222,7 @@ export function LedgerTab({user,onMoney,bal,onChange}){
           {act==="reconcile"&&<ActBox title="Reconcile a balance"><div className="tog" style={{marginBottom:8}}>{ACCTS.map(([id,l])=><button key={id} className={`tog-btn${recAcct===id?" on":""}`} onClick={()=>setRecAcct(id)}>{l}</button>)}</div>
             <div style={{fontSize:14,color:"#8899AA",marginBottom:8}}>App shows: {fmtK(recAcct==="cash"?bal.cash:recAcct==="petty"?bal.petty:bal.sacco)}</div>
             <input required type="number" step="0.01" value={recActual} onChange={e=>setRecActual(e.target.value)} placeholder="Actual balance (KSh)" autoFocus className="lg-in"/>
-            <input value={recReason} onChange={e=>setRecReason(e.target.value)} placeholder="Reason (e.g. bank interest)" className="lg-in"/><Confirm on={doReconcile} off={rb} saving={saving}/></ActBox>}
+            <div className="chips" style={{marginBottom:8}}>{RECON_CAUSES.map(([id,l])=><button key={id} className={`chip${recCause===id?" on":""}`} onClick={()=>setRecCause(id)}>{l}</button>)}</div><input value={recReason} onChange={e=>setRecReason(e.target.value)} placeholder="Note (optional)" className="lg-in"/><Confirm on={doReconcile} off={rb} saving={saving}/></ActBox>}
         </div>
       )}
 

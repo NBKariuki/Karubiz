@@ -93,3 +93,23 @@ export function typeStatuses(weekly,overview,today){
     return {name,status:statusFor(o,series),cover:rate>0?stock/rate:null,stock,rate};
   });
 }
+
+// What a reconciliation gap was for. The choice is stored on the money entry (ref = "cause:<code>").
+export const RECON_CAUSES = [["interest","Bank interest"],["charges","Bank or M-Pesa charges"],["banked","Cash banked, not recorded"],["received","Money received, not recorded"],["paid","Payment made, not recorded"],["other","Other"]];
+export const causeLabel = code => { const f=RECON_CAUSES.find(c=>c[0]===code); return f?f[1]:"No cause recorded"; };
+
+// Reconciliation corrections by month (last 6), by account, by cause, and how long since each account was last reconciled.
+export function reconSummary(rows,today){
+  const live=(rows||[]).filter(r=>r.type==="reconciliation"&&!r.reversed);
+  const dateOf=r=>String(r.date||r.created_at||"").slice(0,10);
+  const [y,m]=today.split("-").map(Number);
+  const keys=[]; for(let i=5;i>=0;i--){ let yy=y, mm=m-i; while(mm<=0){ mm+=12; yy--; } keys.push(`${yy}-${String(mm).padStart(2,"0")}`); }
+  const by=Object.fromEntries(keys.map(k=>[k,{month:k,cash:0,sacco:0,petty:0,net:0,abs:0,n:0}]));
+  live.forEach(r=>{ const k=dateOf(r).slice(0,7); if(by[k]){ const a=num(r.amount); by[k][r.account]=(by[k][r.account]||0)+a; by[k].net+=a; by[k].abs+=Math.abs(a); by[k].n++; } });
+  const series=keys.map(k=>by[k]);
+  const lastDate={}; live.forEach(r=>{ const d=dateOf(r); if(d&&(!lastDate[r.account]||d>lastDate[r.account])) lastDate[r.account]=d; });
+  const causes={}; live.forEach(r=>{ const c=String(r.ref||"").startsWith("cause:")?String(r.ref).slice(6):"none"; causes[c]=(causes[c]||0)+num(r.amount); });
+  const recent=[...live].sort((a,b)=>dateOf(b).localeCompare(dateOf(a))).slice(0,8);
+  const daysSince=acct=>lastDate[acct]?Math.round((pd(today)-pd(lastDate[acct]))/86400000):null;
+  return {series,thisM:series[5],lastM:series[4],lastDate,causes,recent,daysSince,count:live.length};
+}

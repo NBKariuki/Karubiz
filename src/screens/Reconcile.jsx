@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { fmtK, logAudit, recordMoney, todayStr } from "../lib";
+import { RECON_CAUSES, causeLabel } from "../analytics";
 
 export function Reconcile({user,bal,onBack,onDone}){
-  const [acc,setAcc]=useState("sacco"); const [actual,setActual]=useState(""); const [reason,setReason]=useState("");
+  const [acc,setAcc]=useState("sacco"); const [actual,setActual]=useState(""); const [reason,setReason]=useState(""); const [cause,setCause]=useState("");
   const [saving,setSaving]=useState(false); const [err,setErr]=useState("");
   const current = acc==="sacco"?bal.sacco:bal.cash;
   const diff = actual===""?0:Number(actual)-current;
@@ -10,11 +11,11 @@ export function Reconcile({user,bal,onBack,onDone}){
     setErr("");
     if(actual===""){setErr("Enter the actual balance from your statement.");return;}
     if(diff===0){setErr("No difference — nothing to reconcile.");return;}
-    if(!reason.trim()){setErr("A reason is required for the correction.");return;}
+    if(!cause){setErr("Pick what the gap was for.");return;}
     setSaving(true);
     try{
-      await recordMoney({account:acc,amount:diff,type:"reconciliation",description:`Reconciliation: ${reason}`,date:todayStr(),recorded_by:user.full_name});
-      await logAudit({trip_no:null,record_id:null,action:"reconcile",field_changed:acc.toUpperCase(),old_value:String(Math.round(current)),new_value:String(Math.round(Number(actual))),reason,changed_by:user.full_name});
+      await recordMoney({account:acc,amount:diff,type:"reconciliation",description:`Reconciliation (${causeLabel(cause)})${reason.trim()?": "+reason.trim():""}`,ref:"cause:"+cause,date:todayStr(),recorded_by:user.full_name});
+      await logAudit({trip_no:null,record_id:null,action:"reconcile",field_changed:acc.toUpperCase(),old_value:String(Math.round(current)),new_value:String(Math.round(Number(actual))),reason:reason.trim()||causeLabel(cause),changed_by:user.full_name});
       onDone();
     }catch(e){setErr("Failed: "+e.message);}
     setSaving(false);
@@ -30,7 +31,8 @@ export function Reconcile({user,bal,onBack,onDone}){
           <div style={{fontSize:13,color:diff>0?"#4CAF50":"#E85B5B",fontWeight:600}}>{diff>0?`App is short by ${fmtK(diff)} — will add`:`App is over by ${fmtK(Math.abs(diff))} — will deduct`}</div>
         </div>
       )}
-      <div className="field"><label>Reason (required)</label><textarea value={reason} onChange={e=>setReason(e.target.value)} placeholder="Reason"/></div>
+      <div className="field"><label>What was the gap for?</label><div className="chips" style={{marginBottom:8}}>{RECON_causeS.map(([id,l])=><button key={id} className={`chip${cause===id?" on":""}`} onClick={()=>SETcause(id)}>{l}</button>)}</div></div>
+      <div className="field"><label>Note (optional)</label><textarea value={reason} onChange={e=>setReason(e.target.value)} placeholder="Note"/></div>
       {err&&<div style={{color:"#E85B5B",fontSize:13,marginBottom:10}}>{err}</div>}
       <button className="btn-y" onClick={doReconcile} disabled={saving} style={{width:"100%",padding:13}}>{saving?"Posting...":"Post Reconciliation"}</button>
     </div>

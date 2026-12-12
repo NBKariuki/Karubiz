@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { can, fmtK, sb, todayStr } from "../lib";
-import { addDays, num, paceFrom, pctDelta, rangesFor, TONE, typeStatuses } from "../analytics";
+import { addDays, num, paceFrom, pctDelta, rangesFor, reconSummary, TONE, typeStatuses } from "../analytics";
 
 const Card = ({children,onClick,style}) => <div className="card" onClick={onClick} style={{marginBottom:10,cursor:onClick?"pointer":"default",...style}}>{children}</div>;
 const Label = ({children}) => <div style={{fontSize:12,color:"#8899AA",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:4}}>{children}</div>;
@@ -46,13 +46,14 @@ export function HomeTab({user,tick,onOwed,goReports}){
       if(!manager) return;
       const [y,m]=T.split("-").map(Number); let sy=y, sm=m-3; if(sm<=0){ sm+=12; sy--; }
       const R=rangesFor("month",T);
-      const [sales,cur,prev,snap,ov,wk]=await Promise.allSettled([
+      const [sales,cur,prev,snap,ov,wk,rec]=await Promise.allSettled([
         sb.getAll("karu_v_sales_net",`select=d,invoiced&d=gte.${sy}-${String(sm).padStart(2,"0")}-01&order=d.asc,id.asc`),
         sb.rpc("karu_biz_period",{p_from:R.from,p_to:R.to}),
         sb.rpc("karu_biz_period",{p_from:R.pFrom,p_to:R.pTo}),
         sb.rpc("karu_biz_snapshot",{p_asof:T}),
         sb.rpc("karu_type_overview",{p_today:T}),
         sb.get("karu_v_type_weekly",`select=*&week=gte.${addDays(T,-100)}&order=week.asc`),
+        sb.get("karu_money","select=*&type=eq.reconciliation&order=date.desc&limit=500"),
       ]);
       const ok=r=>r.status==="fulfilled"?r.value:null;
       const p=ok(sales)?paceFrom(ok(sales),T):null;
@@ -62,6 +63,9 @@ export function HomeTab({user,tick,onOwed,goReports}){
       const sn=ok(snap); let floor=15000; try{ const v=localStorage.getItem("karu_safety_floor"); if(v) floor=Number(v); }catch{}
       if(sn&&num(sn.cash)+num(sn.bank)+num(sn.petty)<floor) L.push({k:"cash",text:"Cash and bank are below your safety floor.",go:()=>goReports("business")});
       if(owedInfo&&owedInfo.oldN) L.push({k:"aged",text:`${owedInfo.oldN} balance${owedInfo.oldN===1?"":"s"} over 30 days old, ${fmtK(owedInfo.oldAmt)}.`,go:onOwed});
+      const rs=ok(rec)?reconSummary(ok(rec),T):null;
+      if(rs&&rs.count){ const ds=rs.daysSince("sacco"); if(ds!==null&&ds>=14) L.push({k:"recstale",text:`Bank was last reconciled ${ds} days ago.`,go:()=>goReports("business")}); }
+      if(rs&&rs.thisM.abs>=1000&&rs.thisM.abs>rs.lastM.abs) L.push({k:"recgap",text:`Reconciliation gaps are ${fmtK(rs.thisM.abs)} this month, up from ${fmtK(rs.lastM.abs)} last month.`,go:()=>goReports("business")});
       if(p&&p.est&&p.lastTotal&&p.f>=0.3&&p.est<p.lastTotal*0.85) L.push({k:"pace",text:`This month is on pace for ${fmtK(p.est)}, ${Math.round((1-p.est/p.lastTotal)*100)}% below last month.`,go:()=>goReports("sales")});
       const ts=ok(ov)&&ok(wk)?typeStatuses(ok(wk),ok(ov),T):[];
       const slow=ts.filter(t=>t.status==="Slow"||t.status==="Slowing").map(t=>t.name);
