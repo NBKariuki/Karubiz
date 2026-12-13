@@ -129,3 +129,40 @@ export function breakEven(monthly,today){
 }
 // Weeks of overhead covered by cash and bank.
 export const runwayWeeks = (liquid,overhead) => overhead>0?liquid/overhead*(52/12):null;
+
+// ---------- Orders: rolling received suppliers up by month and year ----------
+// The month you are in stays open, a row per supplier. A month that has ended becomes one
+// row. A year that has ended becomes one row holding its months. Returns plain descriptors
+// so the shape can be checked without rendering anything.
+//   { kind:"row",   row }
+//   { kind:"month"|"year", key, label, sub, totals:{items,cost,paid,bal}, children:[...] }
+export const MONTH_NAMES=["January","February","March","April","May","June","July","August","September","October","November","December"];
+const rollTotals = rs => rs.reduce((a,r)=>({items:a.items+num(r.items),cost:a.cost+num(r.cost),paid:a.paid+num(r.paid),bal:a.bal+num(r.bal)}),{items:0,cost:0,paid:0,bal:0});
+const nSup = n => `${n} supplier${n===1?"":"s"}`;
+export function rollUpReceived(rows,today){
+  if(!rows||!rows.length) return [];
+  const dOf=r=>String((r.o&&r.o.date)||""), ymOf=r=>dOf(r).slice(0,7), yOf=r=>dOf(r).slice(0,4);
+  const curM=String(today).slice(0,7), curY=String(today).slice(0,4);
+  const out=rows.filter(r=>ymOf(r)===curM).map(row=>({kind:"row",row}));
+  const months={}, years={};
+  rows.forEach(r=>{
+    const ym=ymOf(r), y=yOf(r);
+    if(ym===curM) return;
+    if(y===curY){ (months[ym]=months[ym]||[]).push(r); } else { (years[y]=years[y]||[]).push(r); }
+  });
+  Object.keys(months).sort().reverse().forEach(ym=>{
+    const [yy,mm]=ym.split("-");
+    out.push({kind:"month",key:"m:"+ym,label:`${MONTH_NAMES[Number(mm)-1]} ${yy}`,sub:nSup(months[ym].length),
+      totals:rollTotals(months[ym]),children:months[ym].map(row=>({kind:"row",row}))});
+  });
+  Object.keys(years).sort().reverse().forEach(y=>{
+    const byM={}; years[y].forEach(r=>{ const k=ymOf(r); (byM[k]=byM[k]||[]).push(r); });
+    const keys=Object.keys(byM).sort().reverse();
+    out.push({kind:"year",key:"y:"+y,label:y,
+      sub:`${keys.length} month${keys.length===1?"":"s"} · ${nSup(years[y].length)}`,
+      totals:rollTotals(years[y]),
+      children:keys.map(ym=>({kind:"month",key:"y"+y+":m"+ym,label:MONTH_NAMES[Number(ym.split("-")[1])-1],
+        sub:nSup(byM[ym].length),totals:rollTotals(byM[ym]),children:byM[ym].map(row=>({kind:"row",row}))}))});
+  });
+  return out;
+}

@@ -1,7 +1,8 @@
 import { useState, useEffect } from "react";
 import { CAT_OPTS, errMsg, fmtK, logAudit, logIntake, recordMoney, sb, todayStr } from "../lib";
+import { rollUpReceived } from "../analytics";
 import { ProductSearch } from "../screens/ProductSearch";
-import { DataTable } from "../screens/Panel";
+import { DataTable, GroupTable } from "../screens/Panel";
 
 const blankItem=()=>({name:"",category:"living",qty:1,est_cost:""});
 const blankSub=()=>({supplier:"",status:"draft",deposit_paid:0,items:[blankItem()]});
@@ -304,17 +305,27 @@ export function OrdersTab({user,onMoney,initialFilter}){
     if(filter==="open"&&(st==="cancelled"||s.received_trip_no)) return;
     if(filter==="draft"&&st!=="draft") return;
     if(filter==="received"&&st!=="received") return;
-    if(filter==="unpaid"&&(st==="cancelled"||subTotal(s)-Number(s.deposit_paid||0)<=0.5)) return;
+    if(filter==="unpaid"&&(st==="cancelled"||s.settled_by_trip||subTotal(s)-Number(s.deposit_paid||0)<=0.5)) return;
     const cost=subTotal(s), paid=Number(s.deposit_paid||0);
-    rows.push({key:`${o.id}:${si}`,o,si,s,st,cost,paid,bal:Math.max(0,cost-paid),debt:!!s.received_trip_no,
+    // Settled at receipt under the pre-v94 rule: the balance went out with the trip, so
+    // nothing is owed however the estimate and the deposit compare.
+    const settled=!!s.settled_by_trip;
+    rows.push({key:`${o.id}:${si}`,o,si,s,st,cost,paid,settled,items:(s.items||[]).length,
+      bal:settled?0:Math.max(0,cost-paid),debt:!!s.received_trip_no&&!settled,
       supplier:s.supplier||"(no name)",
       sub:`${o.order_no} · ${String(o.date||"").slice(0,10)} · ${STATUS_LABEL[st]||st}${s.received_trip_no?" into "+s.received_trip_no:""}`});
   }));
-  // Under Unpaid, goods already in the building come first: that is money actually owed.
-  if(filter==="unpaid") rows.sort((a,b)=>(b.debt-a.debt)||(b.bal-a.bal));
+  rows.sort((a,b)=>String(b.o.date||"").localeCompare(String(a.o.date||""))||String(b.o.order_no||"").localeCompare(String(a.o.order_no||"")));
+  // ── Received, rolled up ─────────────────────────────────────────────────────────────────
+  // The grouping itself lives in analytics.js so it can be checked without rendering.
+  const groupRows=gs=>gs.map(g=>g.kind==="row"
+    ? {...g.row,detail:detailFor(g.row)}
+    : {key:g.key,supplier:g.label,sub:g.sub,group:true,...g.totals,
+       detail:<GroupTable cols={cols} minWidth={320} rows={groupRows(g.children)}/>});
+
   const cols=[
-    {key:"supplier",label:"Supplier",align:"left",color:r=>STATUS_COLOR[r.st]||"#E8E2D4",bold:true},
-    {key:"items",label:"Items",fmt:r=>(r.s.items||[]).length,color:"#8A97A8"},
+    {key:"supplier",label:"Supplier",align:"left",color:r=>r.group?"#F5C000":(STATUS_COLOR[r.st]||"#E8E2D4"),bold:true},
+    {key:"items",label:"Items",fmt:r=>r.items,color:"#8A97A8"},
     {key:"cost",label:"Cost",fmt:r=>fmtK(r.cost),color:"#E8A45B"},
     {key:"paid",label:"Paid",fmt:r=>r.paid?fmtK(r.paid):"-",color:"#4CAF50"},
     {key:"bal",label:"Balance",fmt:r=>r.bal?fmtK(r.bal):"-",color:r=>r.bal?"#F5C000":"#4CAF50",bold:true},
@@ -348,7 +359,7 @@ export function OrdersTab({user,onMoney,initialFilter}){
           </div>
         ):(
           <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
-            {st!=="cancelled"&&r.bal>0&&
+            {st!=="cancelled"&&r.bal>0&&!r.settled&&
               <button className="btn-g" onClick={()=>{setPayOn(r.key);setPayAmt("");}} style={{fontSize:13,padding:"6px 12px"}}>Add payment</button>}
             {st==="draft"&&<button className="btn-g" onClick={()=>rowMark(o,si,"ordered")} disabled={busy} style={{fontSize:13,padding:"6px 12px"}}>Mark ordered</button>}
             {st!=="received"&&st!=="cancelled"&&<button className="btn-g" onClick={()=>rowReceive(o,si)} disabled={busy} style={{fontSize:13,padding:"6px 12px",borderColor:"rgba(76,175,80,0.3)",color:"#4CAF50"}}>Receive into stock</button>}
@@ -357,6 +368,7 @@ export function OrdersTab({user,onMoney,initialFilter}){
           </div>
         )}
         {st==="received"&&s.received_trip_no&&<div style={{fontSize:12,color:"#8A97A8",marginTop:8}}>In stock as {s.received_trip_no}. Set selling prices and lock it in Stock.</div>}
+        {r.settled&&<div style={{fontSize:12,color:"#4CAF50",marginTop:6}}>Paid in full. The balance went out with {s.settled_by_trip}, before receiving and paying were separated.</div>}
         {r.bal>0&&st==="received"&&<div style={{fontSize:12,color:"#E8A45B",marginTop:6}}>Still owed to {s.supplier}: {fmtK(r.bal)}</div>}
       </div>
     );
@@ -392,7 +404,8 @@ export function OrdersTab({user,onMoney,initialFilter}){
           <div style={{color:"#AEB9C7",fontSize:13,textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:12}}>
             {filter==="open"?"Still to come":filter==="unpaid"?"Not fully paid":filter==="draft"?"Drafts":filter==="received"?"Received":"Everything"}
           </div>
-          <DataTable cols={cols} rows={rows.map(r=>({...r,detail:detailFor(r)}))}
+          <DataTable cols={cols}
+            rows={filter==="received"?groupRows(rollUpReceived(rows,todayStr())):rows.map(r=>({...r,detail:detailFor(r)}))}
             onTap={r=>{setOpenRow(openRow===r.key?null:r.key);setPayOn(null);}} openKey={openRow}
             empty={filter==="draft"?"No drafts.":"Nothing here."}/>
         </div>}

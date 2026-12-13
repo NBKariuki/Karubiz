@@ -14,6 +14,13 @@ export function Panel({title,children,right,open:initial=false}){
   );
 }
 
+// A DataTable that owns its own open row, so one can sit inside another's detail.
+// The year and month roll ups in Orders are three of these stacked.
+export function GroupTable(props){
+  const [open,setOpen]=useState(null);
+  return <DataTable {...props} openKey={open} onTap={r=>setOpen(open===r.key?null:r.key)}/>;
+}
+
 // The month-by-month grid: right aligned numbers, coloured columns, a thin rule between rows.
 // cols: [{ key, label, align, color, bold, fmt }]. Rows may carry a `sub` under the first cell,
 // and an onTap makes the row expandable with `detail` rendered underneath it.

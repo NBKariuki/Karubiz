@@ -48,6 +48,8 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
           if(st==="cancelled") return;
           const cost=(sp.items||[]).reduce((t,i)=>t+(num(i.qty||1)*num(i.est_cost||0)),0);
           const bal=cost-num(sp.deposit_paid||0);
+          // Settled when it was received, under the rule that applied before v94.
+          if(sp.settled_by_trip) return;
           if(sp.received_trip_no){ if(bal>0.5){ debt+=bal; debtN++; } return; }
           if(bal>0.5){ open+=bal; openN++; }
           const pre=num(sp.deposit_paid||0);
