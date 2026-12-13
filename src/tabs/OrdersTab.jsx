@@ -16,10 +16,6 @@ export function OrdersTab({user,onMoney,initialFilter}){
   // order leaves nothing behind. The old flow created the row first and swept up empties after.
   const [wiz,setWiz]=useState(null);
   const [payOn,setPayOn]=useState(null); const [payAmt,setPayAmt]=useState(""); const [payFrom,setPayFrom]=useState("sacco");
-  // Pointing an order at the trip its goods actually arrived as, for orders received under
-  // the old New Trip form and never closed.
-  const [linkOn,setLinkOn]=useState(null); const [linkTrips,setLinkTrips]=useState(null);
-  const [linkPick,setLinkPick]=useState(""); const [linkWhy,setLinkWhy]=useState("");
 
   const load=async()=>{ setLoading(true);
     try{
@@ -160,22 +156,6 @@ export function OrdersTab({user,onMoney,initialFilter}){
       if(onMoney) onMoney();
       setPayOn(null); setPayAmt(""); await load();
     }catch(e){alert("Failed: "+errMsg(e));}
-    setBusy(false);
-  };
-  const openLink=async key=>{
-    setLinkOn(key); setLinkPick(""); setLinkWhy(""); setLinkTrips(null);
-    try{ setLinkTrips(await sb.rpc("karu_unlinked_trips",{})); }
-    catch(e){ setLinkTrips([]); alert("Could not list trips: "+errMsg(e)); }
-  };
-  const rowLink=async(o,si)=>{
-    if(!linkPick){alert("Pick the trip the goods came in as.");return;}
-    if(!linkWhy.trim()){alert("Say why, so the history makes sense later.");return;}
-    setBusy(true);
-    try{
-      await sb.rpc("karu_link_supplier_trip",{p:{order_no:o.order_no,supplier_index:si,trip_no:linkPick,
-        reason:linkWhy.trim(),by:user.full_name}});
-      setLinkOn(null); await load();
-    }catch(e){alert("Could not link: "+errMsg(e));}
     setBusy(false);
   };
   const rowUnlink=async(o,trip_no)=>{
@@ -385,39 +365,11 @@ export function OrdersTab({user,onMoney,initialFilter}){
               <button className="btn-g" onClick={()=>{setPayOn(null);setPayAmt("");}} style={{fontSize:14}}>Cancel</button>
             </div>
           </div>
-        ):linkOn===r.key?(
-          <div style={{background:"#0B142C",border:"1px solid #16233D",borderRadius:8,padding:10,marginBottom:8}}>
-            <div style={{fontSize:13,color:"#8A97A8",marginBottom:8,lineHeight:1.45}}>
-              Pick the purchase these goods came in as. Nothing new is created and no money moves.
-              The order and the trip you already have are joined up.
-            </div>
-            {!linkTrips?<div style={{fontSize:13,color:"#8A97A8"}}>Loading...</div>
-              :!linkTrips.length?<div style={{fontSize:13,color:"#E8A45B"}}>Every purchase already belongs to an order. If the goods are here but were never recorded, use Receive into stock instead.</div>
-              :<div style={{maxHeight:190,overflowY:"auto",marginBottom:8}}>
-                {linkTrips.map(t=>(
-                  <div key={t.trip_no} onClick={()=>setLinkPick(t.trip_no)}
-                       style={{padding:"7px 8px",borderRadius:6,cursor:"pointer",marginBottom:4,
-                         border:`1px solid ${linkPick===t.trip_no?"#F5C000":"#16233D"}`,
-                         background:linkPick===t.trip_no?"rgba(245,192,0,0.08)":"transparent"}}>
-                    <div style={{fontSize:14,fontWeight:600,color:linkPick===t.trip_no?"#F5C000":"#E8E2D4"}}>{t.trip_no}</div>
-                    <div style={{fontSize:12,color:"#8A97A8"}}>{String(t.date||"").slice(0,10)} · {fmtK(Number(t.total_cost||0))} · {t.items} item{Number(t.items)===1?"":"s"}{t.notes?" · "+t.notes:""}</div>
-                  </div>))}
-              </div>}
-            {linkTrips&&linkTrips.length>0&&<>
-              <div className="field"><label>Why</label>
-                <input value={linkWhy} onChange={e=>setLinkWhy(e.target.value)} placeholder="e.g. came in on the Gachie run, order never closed"/></div>
-              <div style={{display:"flex",gap:6}}>
-                <button className="btn-y" onClick={()=>rowLink(o,si)} disabled={busy} style={{flex:1,fontSize:14}}>{busy?"...":"Join them up"}</button>
-                <button className="btn-g" onClick={()=>setLinkOn(null)} style={{fontSize:14}}>Cancel</button>
-              </div></>}
-            {linkTrips&&!linkTrips.length&&<button className="btn-g" onClick={()=>setLinkOn(null)} style={{fontSize:14,marginTop:8}}>Close</button>}
-          </div>
         ):(
           <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
             {st!=="cancelled"&&r.bal>0&&!r.settled&&
               <button className="btn-g" onClick={()=>{setPayOn(r.key);setPayAmt("");}} style={{fontSize:13,padding:"6px 12px"}}>Add payment</button>}
             {st==="draft"&&<button className="btn-g" onClick={()=>rowMark(o,si,"ordered")} disabled={busy} style={{fontSize:13,padding:"6px 12px"}}>Mark ordered</button>}
-            {st!=="received"&&st!=="cancelled"&&<button className="btn-g" onClick={()=>openLink(r.key)} style={{fontSize:13,padding:"6px 12px"}}>Goods already came in</button>}
             {r.linked&&<button className="btn-g" onClick={()=>rowUnlink(o,s.received_trip_no)} disabled={busy} style={{fontSize:13,padding:"6px 12px",borderColor:"rgba(232,91,91,0.3)",color:"#E85B5B"}}>Undo the link</button>}
             {st!=="received"&&st!=="cancelled"&&<button className="btn-g" onClick={()=>rowReceive(o,si)} disabled={busy} style={{fontSize:13,padding:"6px 12px",borderColor:"rgba(76,175,80,0.3)",color:"#4CAF50"}}>Receive into stock</button>}
             {["draft","ordered"].includes(st)&&<button className="btn-g" onClick={()=>rowMark(o,si,"cancelled")} disabled={busy} style={{fontSize:13,padding:"6px 12px",borderColor:"rgba(232,91,91,0.3)",color:"#E85B5B"}}>Cancel</button>}
@@ -450,7 +402,7 @@ export function OrdersTab({user,onMoney,initialFilter}){
           </div>
           <DataTable cols={cols}
             rows={filter==="received"?groupRows(rollUpReceived(rows,todayStr())):rows.map(r=>({...r,detail:detailFor(r)}))}
-            onTap={r=>{setOpenRow(openRow===r.key?null:r.key);setPayOn(null);setLinkOn(null);}} openKey={openRow}
+            onTap={r=>{setOpenRow(openRow===r.key?null:r.key);setPayOn(null);}} openKey={openRow}
             empty={filter==="draft"?"No drafts.":"Nothing here."}/>
         </div>}
     </div>
