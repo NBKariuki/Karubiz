@@ -496,7 +496,7 @@ export function ReportsTab({user,bal,initialSection}){
             <div onClick={e=>e.stopPropagation()} style={{background:"#0A1128",borderTop:`3px solid ${col}`,borderRadius:"16px 16px 0 0",width:"100%",maxWidth:500,maxHeight:"85vh",display:"flex",flexDirection:"column"}}>
               <div style={{padding:"16px 18px",borderBottom:"1px solid #1A2A4A",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
                 <div><div style={{fontSize:17,fontWeight:700}}>{r.name}{r.status&&<span style={{marginLeft:8,fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:100,border:`1px solid ${col}`,color:col}}>{r.status}</span>}</div><div style={{fontSize:12,color:"#8A97A8",marginTop:2}}>{R.label}</div></div>
-                <button onClick={()=>setSheet(null)} style={{background:"none",border:"none",color:"#8899AA",fontSize:22,cursor:"pointer"}}>×</button>
+                <button onClick={()=>setSheet(null)} className="x-close" aria-label="Close">×</button>
               </div>
               <div style={{overflowY:"auto",padding:"10px 18px 24px"}}>
                 <div style={{fontSize:14,lineHeight:1.5,color:"#E8E2D4",marginBottom:10}}>{planNote(r.status,r.cover,r.stockUnits,r.selling)}</div>
@@ -539,7 +539,7 @@ export function ReportsTab({user,bal,initialSection}){
           <div onClick={e=>e.stopPropagation()} style={{background:"#0A1128",borderTop:`3px solid ${drill.color}`,borderRadius:"16px 16px 0 0",width:"100%",maxWidth:500,maxHeight:"80vh",display:"flex",flexDirection:"column"}}>
             <div style={{padding:"16px 18px",borderBottom:"1px solid #1A2A4A",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
               <div><div style={{fontSize:15,fontWeight:600}}>{drill.title}</div><div style={{fontSize:18,fontWeight:700,color:drill.color,marginTop:2}}>{drill.total<0?"-":""}KSh {Math.abs(drill.total).toLocaleString()}</div></div>
-              <button onClick={()=>setDrill(null)} style={{background:"none",border:"none",color:"#8899AA",fontSize:22,cursor:"pointer"}}>×</button>
+              <button onClick={()=>setDrill(null)} className="x-close" aria-label="Close">×</button>
             </div>
             <div style={{overflowY:"auto",padding:"8px 18px 24px"}}>
               {drill.rows.length===0?<div style={{color:"#8A97A8",textAlign:"center",padding:"24px 0",fontSize:14}}>Nothing in this period.</div>:drill.rows.map((r,i)=>(

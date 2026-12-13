@@ -540,7 +540,7 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
           <div className="wiz">
             <div className="wiz-hd">
               <div><div style={{fontSize:16,fontWeight:600,color:"#FFFFFF"}}>New Sale</div><div style={{fontSize:14,color:"#8899AA"}}>{staff.split(" ")[0]} · Step {step} of 3</div></div>
-              <button onClick={closeWiz} style={{background:"none",border:"none",color:"#8899AA",fontSize:22,cursor:"pointer",lineHeight:1}}>×</button>
+              <button onClick={closeWiz} className="x-close" aria-label="Close">×</button>
             </div>
             <div className="wiz-steps">{[1,2,3].map(n=><div key={n} className={`wiz-dot${step>=n?" on":""}`}/>)}</div>
             <div className="wiz-body">

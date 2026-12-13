@@ -32,9 +32,10 @@ export const GS = () => (
     .subbar{display:flex;align-items:center;gap:10px;margin-bottom:12px}
     .subbar .chips{flex:1;min-width:0;flex-wrap:nowrap;overflow-x:auto;gap:6px;padding-bottom:2px;scrollbar-width:none}
     .subbar .chips::-webkit-scrollbar{display:none}
-    .subbar .chip{flex:0 0 auto;padding:5px 11px;border-width:1px;border-color:#1A2A4A;font-size:13px;color:#8899AA}
+    .subbar .chip{flex:0 0 auto;padding:5px 9px;border-width:1px;border-color:#1A2A4A;font-size:12.5px;color:#8899AA}
     .subbar .chip.on{background:transparent;border-color:#F5C000;color:#F5C000;font-weight:600}
-    .subbar .act{flex:0 0 auto}
+    /* Round, so it takes a pill's width instead of a phrase's and the filters all stay visible. */
+    .subbar .act{flex:0 0 32px;width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;padding:0;border-radius:50%;font-size:21px;line-height:1}
     .chip{padding:8px 13px;border:1.5px solid var(--g,#2E4472);border-radius:100px;background:transparent;color:var(--g,#C2CBD6);font-size:14px;font-weight:500;cursor:pointer;font-family:'DM Sans',sans-serif} .chip:active{opacity:0.7} .chip.on{background:var(--g,#F5C000);color:#050A1F;font-weight:700}
     .seg{display:inline-flex;border:1px solid #2E4472;border-radius:8px;overflow:hidden} .seg button{padding:8px 16px;background:transparent;border:none;border-right:1px solid #2E4472;color:#C2CBD6;font-size:14px;font-weight:500;cursor:pointer;font-family:'DM Sans',sans-serif} .seg button:last-child{border-right:none} .seg button.on{background:rgba(245,192,0,0.16);color:#F5C000;font-weight:600}
     .btn-y{background:#F5C000;color:#050A1F;border:none;padding:11px 18px;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif} .btn-y:disabled{background:#444;color:#888;cursor:not-allowed}
@@ -110,7 +111,8 @@ export const GS = () => (
     .sale-layer{position:fixed;inset:0;z-index:120;background:#050A1F;overflow-y:auto;padding:16px 16px calc(28px + env(safe-area-inset-bottom,0px))}
     .sale-layer>*{max-width:520px;margin-left:auto;margin-right:auto}
     .layer-hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;font-size:18px;font-weight:600;color:#FFFFFF}
-    .layer-hd button{background:none;border:none;color:#8899AA;font-size:26px;cursor:pointer;line-height:1}
+    .layer-hd button,.x-close{flex:0 0 32px;width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;padding:0;border-radius:50%;border:1px solid rgba(232,91,91,0.45);background:rgba(232,91,91,0.14);color:#E85B5B;font-size:19px;line-height:1;cursor:pointer;font-family:'DM Sans',sans-serif}
+    .layer-hd button:active,.x-close:active{background:rgba(232,91,91,0.3)}
     .fab{position:fixed;right:14px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:60;display:flex;flex-direction:column;align-items:flex-end;gap:10px;transition:transform .2s,opacity .2s}
     .fab.off{transform:translateY(28px);opacity:0;pointer-events:none}
     .fab-lg{background:#F5C000;color:#050A1F;border:none;border-radius:100px;padding:15px 22px;font-size:17px;font-weight:700;font-family:inherit;cursor:pointer;box-shadow:0 8px 22px rgba(245,192,0,0.38),0 3px 8px rgba(0,0,0,0.65)}

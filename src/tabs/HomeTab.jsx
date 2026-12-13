@@ -122,34 +122,35 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
         // One tile per thing that needs attention, each with its own tint. A tile with nothing
         // in it does not appear at all, so an empty day shows an empty top.
         const tiles=[];
-        if(owed&&(manager?owed.total>0.5:owed.n>0)) tiles.push({k:"cust",wide:true,tint:"#E8A45B",
-          label:manager?"Owed by customers":"Balances to collect",
-          value:manager?fmtK(owed.total):String(owed.n),
-          note:manager?`${owed.n} open balance${owed.n===1?"":"s"}`:"Tap to collect",
+        // Three across one row on a phone, so the wording stays short and the figure does the
+        // talking. fmtK already drops the KSh for the compact form.
+        const k=n=>fmtK(n).replace("KSh ","");
+        if(owed&&(manager?owed.total>0.5:owed.n>0)) tiles.push({k:"cust",tint:"#E8A45B",
+          label:manager?"Customers owe":"To collect",
+          value:manager?k(owed.total):String(owed.n),
+          note:manager?`${owed.n} balance${owed.n===1?"":"s"}`:"tap to collect",
           go:onOwed});
         if(sup&&sup.debt>0.5) tiles.push({k:"sup",tint:"#E85B5B",
-          label:"Owed to suppliers",value:fmtK(sup.debt),
-          note:`${sup.debtN} whose goods are here`,go:()=>onSupplierOwed("unpaid")});
+          label:"We owe",value:k(sup.debt),
+          note:`${sup.debtN} supplier${sup.debtN===1?"":"s"}`,go:()=>onSupplierOwed("unpaid")});
         if(sup&&sup.activeN>0) tiles.push({k:"act",tint:"#F5C000",
           label:"Active orders",value:String(sup.activeN),
-          note:sup.open>0.5?`${fmtK(sup.open)} still to pay`:"placed, not here yet",
+          note:sup.open>0.5?`${k(sup.open)} to pay`:"not here yet",
           go:()=>onSupplierOwed("open")});
         if(!tiles.length) return null;
-        const Tile=({t,style})=>(
-          <div onClick={t.go} style={{background:`linear-gradient(180deg,${t.tint}1A,${t.tint}08)`,
-              border:`1px solid ${t.tint}44`,borderLeft:`3px solid ${t.tint}`,borderRadius:10,
-              padding:"12px 14px",cursor:"pointer",minWidth:0,...style}}>
-            <div style={{fontSize:11.5,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.06em"}}>{t.label}</div>
-            <div style={{fontSize:23,fontWeight:700,color:t.tint,marginTop:3,lineHeight:1.15}}>{t.value}</div>
-            <div style={{fontSize:12,color:"#8A97A8",marginTop:2}}>{t.note}</div>
+        const Tile=({t})=>(
+          <div onClick={t.go} style={{flex:1,minWidth:0,background:`linear-gradient(180deg,${t.tint}1A,${t.tint}08)`,
+              border:`1px solid ${t.tint}44`,borderTop:`3px solid ${t.tint}`,borderRadius:10,
+              padding:"9px 8px 10px",cursor:"pointer",textAlign:"center"}}>
+            <div style={{fontSize:9.5,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.04em",
+              whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{t.label}</div>
+            <div style={{fontSize:18,fontWeight:700,color:t.tint,marginTop:3,lineHeight:1.15,
+              whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{t.value}</div>
+            <div style={{fontSize:10,color:"#8A97A8",marginTop:2,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{t.note}</div>
           </div>);
-        const wide=tiles.filter(t=>t.wide), rest=tiles.filter(t=>!t.wide);
-        return (<div style={{marginBottom:10}}>
-          {wide.map(t=><Tile key={t.k} t={t} style={{marginBottom:rest.length?8:0}}/>)}
-          {rest.length>0&&<div style={{display:"flex",gap:8}}>
-            {rest.map(t=><Tile key={t.k} t={t} style={{flex:1}}/>)}
-          </div>}
-        </div>);
+        return <div style={{display:"flex",gap:7,marginBottom:10}}>
+          {tiles.map(t=><Tile key={t.k} t={t}/>)}
+        </div>;
       })()}
       {manager&&pace&&(
         <Card onClick={()=>goReports("sales")} style={{background:"linear-gradient(180deg,rgba(245,192,0,0.09),rgba(245,192,0,0.02))",borderColor:"rgba(245,192,0,0.22)"}}>

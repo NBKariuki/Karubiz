@@ -440,26 +440,8 @@ export function OrdersTab({user,onMoney,initialFilter}){
           {[["open","Open"],["unpaid","Unpaid"],["draft","Drafts"],["received","Received"],["all","All"]].map(([id,l])=>(
             <button key={id} className={`chip${filter===id?" on":""}`} onClick={()=>setFilter(id)}>{l}</button>))}
         </div>
-        <button className="btn-y act" onClick={()=>setWiz({step:1,subs:[blankSub()]})} style={{fontSize:14,padding:"8px 14px",whiteSpace:"nowrap"}}>+ New</button>
+        <button className="btn-y act" aria-label="New order" title="New order" onClick={()=>setWiz({step:1,subs:[blankSub()]})}>+</button>
       </div>
-      {(()=>{
-        // Goods in the building that have not been paid for. Receiving moves no money, so this
-        // is the only place that debt is visible.
-        let owed=0, prepaid=0;
-        orders.forEach(o=>(o.suppliers||[]).forEach(s=>{
-          if(stOf(s)==="cancelled") return;
-          // Settled when it was received, under the rule that applied before v94, or joined to
-          // a trip that already carried the money. Either way nothing is owed on it.
-          if(s.settled_by_trip) return;
-          const bal=subTotal(s)-Number(s.deposit_paid||0);
-          if(s.received_trip_no){ if(bal>0) owed+=bal; } else { prepaid+=Number(s.deposit_paid||0); }
-        }));
-        if(owed<=0&&prepaid<=0) return null;
-        return <div className="card" style={{marginBottom:10,display:"flex",gap:16,flexWrap:"wrap"}}>
-          {owed>0&&<div><div style={{fontSize:12,color:"#8A97A8"}}>Owed to suppliers</div><div style={{fontSize:17,fontWeight:700,color:"#E8A45B"}}>{fmtK(owed)}</div><div style={{fontSize:11,color:"#8A97A8"}}>goods received, not paid for</div></div>}
-          {prepaid>0&&<div><div style={{fontSize:12,color:"#8A97A8"}}>Paid, not yet received</div><div style={{fontSize:17,fontWeight:700,color:"#F5C000"}}>{fmtK(prepaid)}</div><div style={{fontSize:11,color:"#8A97A8"}}>money sitting with suppliers</div></div>}
-        </div>;
-      })()}
       {loading
         ?<div style={{textAlign:"center",padding:"2rem",color:"#8A97A8"}}>Loading...</div>
         :<div className="card">

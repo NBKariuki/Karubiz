@@ -43,7 +43,7 @@ export function SidePanel({user,bal,onClose,onChange,onLogout}){
     <div className="panel">
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}>
         <div style={{fontSize:15,fontWeight:600,color:"#FFFFFF"}}>Money</div>
-        <button onClick={onClose} style={{background:"none",border:"none",color:"#8899AA",fontSize:20,cursor:"pointer"}}>×</button>
+        <button onClick={onClose} className="x-close" aria-label="Close">×</button>
       </div>
       {view==="close"?<CloseDay user={user} onBack={()=>setView("home")} onDone={()=>{onChange();setView("home");}}/>:view==="users"?<ManageTeam user={user} onBack={()=>setView("home")}/>:view==="reconcile"?<Reconcile user={user} bal={bal} onBack={()=>setView("home")} onDone={()=>{onChange();setView("home");}}/>:view==="products"?<ProductList user={user} onBack={()=>setView("home")}/>:view==="credit"?<StoreCredit user={user} onBack={()=>setView("home")}/>:view==="bizsettings"?<BusinessSettings user={user} onBack={()=>setView("home")}/>:!can(user,"money")?(
         <div style={{textAlign:"center",color:"#8899AA",fontSize:14,padding:"20px 0"}}>
