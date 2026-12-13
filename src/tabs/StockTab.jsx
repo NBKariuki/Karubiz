@@ -3,8 +3,8 @@ import { CAT_OPTS, STAFF, can, catLabel, defStaff, errMsg, fmtK, logAudit, logIn
 import { ProductSearch } from "../screens/ProductSearch";
 import { OrdersTab } from "../tabs/OrdersTab";
 
-export function StockTab({user,onMoney}){
-  const [section,setSection]=useState("stock"); // stock | orders | count
+export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
+  const [section,setSection]=useState(initialSection||"stock"); // stock | orders | count
   const [priceDraft,setPriceDraft]=useState({}); const [priceSaving,setPriceSaving]=useState(false);
   const [stockView,setStockView]=useState("items"); const [stockQ,setStockQ]=useState(""); const [itemOpen,setItemOpen]=useState({}); const [noPriceOnly,setNoPriceOnly]=useState(false);
   const [purch,setPurch]=useState(null); const [purchErr,setPurchErr]=useState("");
@@ -22,22 +22,17 @@ export function StockTab({user,onMoney}){
   const [addExtraItems,setAddExtraItems]=useState([{id:1,name:"",category:"living",qty_in:1,unit_cost:"",selling_price:""}]);
   const [trip,setTrip]=useState({date:new Date().toISOString().split("T")[0],notes:"",created_by:defStaff(user),paid_from:"sacco"});
   const [tripItems,setTripItems]=useState([{id:1,name:"",category:"living",qty_in:1,unit_cost:"",selling_price:""}]);
-  const [pendingReceived,setPendingReceived]=useState([]); // orders with received items not yet imported
 
   useEffect(()=>{loadAll();},[]);
   const loadAll=async()=>{
     setLoading(true);
     try{
-      const [t,s,a,ord]=await Promise.all([
+      const [t,s,a]=await Promise.all([
         sb.get("karu_trips","select=*&order=created_at.desc"),
         sb.get("karu_stock","select=*&order=created_at.desc"),
-        sb.get("karu_audit","select=*&order=changed_at.desc&limit=300"),
-        sb.get("karu_orders","select=*&order=created_at.desc").catch(()=>[])
+        sb.get("karu_audit","select=*&order=changed_at.desc&limit=300")
       ]);
       setTrips(t); setStock(s); setAudit(a);
-      // Orders that have at least one received supplier and haven't been imported to a trip yet
-      const awaiting=(ord||[]).filter(o=>!o.received_trip_no && (o.suppliers||[]).some(su=>su.status==="received"));
-      setPendingReceived(awaiting);
     }catch(e){console.error(e);}
     setLoading(false);
   };
@@ -46,6 +41,24 @@ export function StockTab({user,onMoney}){
   const stockForTrip=tripNo=>stock.filter(s=>s.trip_no===tripNo);
   const auditForTrip=tripNo=>audit.filter(a=>a.trip_no===tripNo);
 
+  // Send a received purchase back to its order for editing. Receiving moved no money, so
+  // nothing financial is undone. Refused the moment any of it has sold.
+  const sendBack=async t=>{
+    const why=prompt(`Send ${t.trip_no} back to ${t.order_no} for editing?\n\nThe stock rows go away and the supplier goes back to ordered. Say why:`);
+    if(why===null) return;
+    if(!why.trim()){alert("A reason is needed.");return;}
+    setSaving(true);
+    try{
+      const r=await sb.rpc("karu_unreceive_supplier",{p:{trip_no:t.trip_no,reason:why.trim(),by:lockStaff}});
+      await loadAll();
+      if(r) alert(`${t.trip_no} is back on ${t.order_no}. ${r.stock_rows_removed} stock row${Number(r.stock_rows_removed)===1?"":"s"} removed.`);
+    }catch(e){
+      alert(/PGRST202|Could not find the function/.test(e.message)
+        ?"Update needed: run KARU_RECEIVE_V1.sql in Supabase."
+        :"Could not send it back: "+errMsg(e));
+    }
+    setSaving(false);
+  };
   const lockTrip=async t=>{
     if(!confirm(`Lock ${t.trip_no}? No edits after this.`)) return;
     setSaving(true);
@@ -124,35 +137,6 @@ export function StockTab({user,onMoney}){
     setSaving(false);
   };
 
-  const [importingOrder,setImportingOrder]=useState(null); const [importSel,setImportSel]=useState([]);
-  // A supplier can only be received once, so anything already stamped with a trip is out.
-  const eligibleSuppliers=o=>(o.suppliers||[]).map((su,i)=>({...su,i}))
-    .filter(su=>su.status!=="cancelled"&&!su.received_trip_no);
-  const itemsForSel=(o,sel)=>{
-    const items=[];
-    (o.suppliers||[]).forEach((su,i)=>{ if(!sel.includes(i)) return;
-      (su.items||[]).forEach(it=>items.push({id:Date.now()+Math.random(),name:it.name,category:it.category||"living",qty_in:Number(it.qty)||1,unit_cost:it.est_cost?String(it.est_cost):"",selling_price:""}));
-    });
-    return items;
-  };
-  const receiveOrderIntoTrip=(o)=>{
-    const elig=eligibleSuppliers(o);
-    if(!elig.length){alert("Everything on this order has already been received.");return;}
-    // Default to the suppliers already marked received; the picker can change it.
-    let sel=elig.filter(su=>su.status==="received").map(su=>su.i);
-    if(!sel.length) sel=[elig[0].i];
-    const items=itemsForSel(o,sel);
-    if(!items.length){alert("Those suppliers have no items on the order.");return;}
-    setImportSel(sel); setTripItems(items);
-    setTrip(t=>({...t,notes:`From order ${o.order_no}`}));
-    setImportingOrder(o);
-    setView("new");
-  };
-  const toggleImportSupplier=(i)=>{
-    const sel=importSel.includes(i)?importSel.filter(x=>x!==i):[...importSel,i].sort((a,b)=>a-b);
-    if(!sel.length) return;
-    setImportSel(sel); setTripItems(itemsForSel(importingOrder,sel));
-  };
 
   // Live stock rows with computed available qty for counting
   const liveStock=stock.filter(s=>(s.qty_in-s.qty_sold-(s.qty_adjusted||0))>0 || Number(s.qty_in)>0).map(s=>({...s,available:s.qty_in-s.qty_sold-(s.qty_adjusted||0)})).filter(s=>s.available>0);
@@ -283,39 +267,15 @@ export function StockTab({user,onMoney}){
     if(!vi.length){setErr("Add at least one item.");return;}
     const noP=vi.find(i=>!(Number(i.selling_price)>0));
     if(noP){setErr(`Set a selling price for ${noP.name}.`);return;}
+    // Goods bought on the spot, paid for now. Anything that came from an order is received in
+    // the Orders tab instead, and that path moves no money at all.
     let warned=null;
-    if(!importingOrder){
-      // Deposits still waiting to be received, read from the database rather than worked out here.
-      let open=[]; try{ open=await sb.rpc("karu_open_deposits",{})||[]; }catch{}
-      if(open.length){
-        warned=open.map(o=>`${o.order_no} ${o.supplier||""}`.trim()).join(", ");
-        if(!confirm(`${open.map(o=>`${o.order_no}${o.supplier?" · "+o.supplier:""} (deposit ${fmtK(Number(o.deposit))})`).join(", ")} already paid and not yet received. If this trip is one of those, cancel and use Import from order, otherwise the deposit is counted twice. Save as a separate purchase?`)) return;
-      }
+    let open=[]; try{ open=await sb.rpc("karu_open_deposits",{})||[]; }catch{}
+    if(open.length){
+      warned=open.map(o=>`${o.order_no} ${o.supplier||""}`.trim()).join(", ");
+      if(!confirm(`${open.map(o=>`${o.order_no}${o.supplier?" · "+o.supplier:""} (deposit ${fmtK(Number(o.deposit))})`).join(", ")} already paid and waiting. If this purchase is one of those, cancel and receive it from the Orders tab instead. Save as a separate purchase?`)) return;
     }
     setSaving(true); setErr("");
-
-    // Receiving an order is one database call: trip, stock, money and the order itself, in one
-    // transaction, with the deposit netting computed and checked by the database.
-    if(importingOrder){
-      try{
-        const r=await sb.rpc("karu_import_order",{p:{order_no:importingOrder.order_no,supplier_indexes:importSel,
-          items:vi.map(i=>({name:i.name,category:i.category,qty_in:Number(i.qty_in),unit_cost:Number(i.unit_cost),selling_price:Number(i.selling_price||0)})),
-          date:trip.date,paid_from:trip.paid_from,notes:trip.notes,by:trip.created_by}});
-        if(onMoney) onMoney();
-        await loadAll();
-        setImportingOrder(null); setImportSel([]); setView("list");
-        setTripItems([{id:1,name:"",category:"living",qty_in:1,unit_cost:"",selling_price:""}]);
-        setTrip({date:new Date().toISOString().split("T")[0],notes:"",created_by:defStaff(user),paid_from:"sacco"});
-        setSaving(false);
-        if(r) alert(`${r.trip_no} saved. ${Number(r.deposits_netted)>0?`${fmtK(Number(r.deposits_netted))} deposit already paid, ${fmtK(Number(r.cash_deducted))} deducted now. `:""}${r.fully_received?"The order is complete.":`${r.suppliers_left} supplier${Number(r.suppliers_left)===1?"":"s"} still to come.`}`);
-      }catch(e){
-        setSaving(false);
-        setErr(/PGRST202|Could not find the function/.test(e.message)
-          ?"Update needed: run KARU_INTAKE_V2.sql in Supabase. Receiving an order is blocked until then, so a deposit cannot be counted twice."
-          :"Save failed: "+errMsg(e));
-      }
-      return;
-    }
     try{
       // The database hands out the number. Counting rows in the browser produced duplicates.
       let tripNo;
@@ -468,29 +428,10 @@ export function StockTab({user,onMoney}){
   if(view==="new") return (
     <div className="subscreen">
       <div className="subscreen-hd">
-        <button className="btn-g" onClick={()=>{setView("list");setImportingOrder(null);setImportSel([]);}}>Back</button>
+        <button className="btn-g" onClick={()=>{setView("list");}}>Back</button>
         <div className="title">New Sourcing Trip</div>
-        <div className="badge b-y" style={{marginLeft:"auto"}}>KARU-TRIP-{String(trips.length+1).padStart(3,"0")}</div>
+        <div className="badge b-y" style={{marginLeft:"auto"}}>New purchase</div>
       </div>
-      {importingOrder&&(()=>{
-        const elig=eligibleSuppliers(importingOrder);
-        const dep=elig.filter(su=>importSel.includes(su.i)).reduce((t,su)=>t+Number(su.deposit_paid||0),0);
-        return <div style={{background:"rgba(245,192,0,0.08)",border:"1px solid rgba(245,192,0,0.3)",borderRadius:8,padding:10,marginBottom:14,fontSize:14,color:"#8899AA"}}>
-          Receiving from <strong style={{color:"#E8E2D4"}}>{importingOrder.order_no}</strong>.
-          {elig.length>1&&<>
-            <div style={{fontSize:13,margin:"8px 0 6px"}}>Which suppliers arrived? The rest stay on the order.</div>
-            <div className="chips">
-              {elig.map(su=>(
-                <button key={su.i} className={`chip${importSel.includes(su.i)?" on":""}`} onClick={()=>toggleImportSupplier(su.i)}>
-                  {(su.supplier||`Supplier ${su.i+1}`)+(Number(su.deposit_paid)>0?` · ${fmtK(Number(su.deposit_paid))} paid`:"")}
-                </button>
-              ))}
-            </div>
-          </>}
-          {dep>0&&<div style={{fontSize:13,marginTop:8,color:"#E8A45B"}}>{fmtK(dep)} already paid as deposit. Only the balance will leave the account.</div>}
-        </div>;
-      })()}
-      <div className="field"><label>Date</label><input type="date" value={trip.date} onChange={e=>setTrip(x=>({...x,date:e.target.value}))}/></div>
       {can(user,"users")?(
         <div className="field"><label>Recorded by</label><div className="tog">{STAFF.map(s=><button key={s} className={`tog-btn${trip.created_by===s?" on":""}`} onClick={()=>setTrip(x=>({...x,created_by:s}))}>{s.split(" ")[0]}</button>)}</div></div>
       ):(
@@ -574,25 +515,7 @@ export function StockTab({user,onMoney}){
           <button className="btn-y" onClick={saveStockTake} disabled={takeSaving} style={{width:"100%",padding:14,marginTop:8}}>{takeSaving?"Saving...":varCount>0?`Reconcile ${varCount} difference${varCount!==1?"s":""} & Save`:"Confirm Count (all match)"}</button>
         </div>
         );
-      })():section==="orders"?<OrdersTab user={user} onMoney={onMoney}/>:(<>
-      {pendingReceived.length>0&&(
-        <div style={{marginBottom:14}}>
-          {pendingReceived.map(o=>{
-            const recvSuppliers=(o.suppliers||[]).filter(su=>su.status==="received");
-            const itemCount=recvSuppliers.reduce((n,su)=>n+(su.items||[]).length,0);
-            return (
-              <div key={o.id} style={{background:"rgba(76,175,80,0.08)",border:"1px solid rgba(76,175,80,0.35)",borderRadius:10,padding:12,marginBottom:8}}>
-                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
-                  <div style={{fontSize:15,fontWeight:600,color:"#4CAF50"}}>{o.order_no} received</div>
-                  <span className="badge b-g">{itemCount} item{itemCount!==1?"s":""}</span>
-                </div>
-                <div style={{fontSize:14,color:"#8899AA",marginBottom:10}}>{recvSuppliers.flatMap(su=>(su.items||[]).map(i=>`${i.name} x${i.qty}`)).join(", ")}</div>
-                <button className="btn-y" onClick={()=>receiveOrderIntoTrip(o)} style={{width:"100%",fontSize:15}}>Receive into New Trip</button>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      })():section==="orders"?<OrdersTab user={user} onMoney={onMoney} initialFilter={initialOrderFilter}/>:(<>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
         <div className="stat"><div className="stat-n" style={{color:"#F5C000"}}>KSh {totalSV.toLocaleString()}</div><div className="stat-l">Stock value</div></div>
         <div className="stat"><div className="stat-n" style={{color:"#4CAF50"}}>{totalU}</div><div className="stat-l">Units available</div></div>
@@ -687,6 +610,12 @@ export function StockTab({user,onMoney}){
                         <button className="btn-y" onClick={()=>lockTrip(t)} disabled={saving} style={{width:"100%",fontSize:16}}>{saving?"Locking...":"Confirm lock"}</button>
                       </div>
                     </details>
+                    {t.order_no&&can(user,"edit")&&(
+                      <button className="btn-g" onClick={()=>sendBack(t)} disabled={saving}
+                        style={{width:"100%",marginTop:8,fontSize:14,borderColor:"rgba(232,91,91,0.3)",color:"#E85B5B"}}>
+                        Send back to {t.order_no}
+                      </button>
+                    )}
                   </div>
                 )}
                 {logs.length>0&&(

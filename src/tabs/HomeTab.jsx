@@ -22,20 +22,40 @@ function PaceChart({p}){
     </svg>);
 }
 
-export function HomeTab({user,tick,onOwed,goReports}){
+export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
   const manager=can(user,"reports");
   const [today,setToday]=useState(null);
   const [owed,setOwed]=useState(null);
+  const [sup,setSup]=useState(null);
   const [pace,setPace]=useState(null);
   const [lines,setLines]=useState([]);
 
   useEffect(()=>{
-    let live=true; const T=todayStr(); let owedInfo=null;
+    let live=true; const T=todayStr(); let owedInfo=null, supInfo=null;
     (async()=>{
       if(!manager){ try{
         const rows=(await sb.get("karu_sales",`select=total,voided&date=eq.${T}&served_by=eq.${encodeURIComponent(user.full_name)}`)).filter(s=>!s.voided);
         if(live) setToday({n:rows.length,total:rows.reduce((a,s)=>a+num(s.total),0)});
       }catch{} }
+      if(can(user,"orders")) try{
+        // Two different things, deliberately kept apart. Goods received and not paid for is a
+        // debt. A balance on an order that has not arrived is a commitment, not a debt.
+        const os=await sb.getAll("karu_orders","select=id,order_no,date,suppliers&order=date.asc,id.asc");
+        let debt=0, debtN=0, open=0, openN=0, out=0, outN=0, oldOut=0, oldOutN=0;
+        const cut=addDays(T,-30);
+        os.forEach(o=>(o.suppliers||[]).forEach(sp=>{
+          const st=sp.status==="pending"?"draft":(sp.status||"draft");
+          if(st==="cancelled") return;
+          const cost=(sp.items||[]).reduce((t,i)=>t+(num(i.qty||1)*num(i.est_cost||0)),0);
+          const bal=cost-num(sp.deposit_paid||0);
+          if(sp.received_trip_no){ if(bal>0.5){ debt+=bal; debtN++; } return; }
+          if(bal>0.5){ open+=bal; openN++; }
+          const pre=num(sp.deposit_paid||0);
+          if(pre>0.5){ out+=pre; outN++; if(String(o.date||"")<cut){ oldOut+=pre; oldOutN++; } }
+        }));
+        supInfo={debt,debtN,open,openN,out,outN,oldOut,oldOutN};
+        if(live) setSup(supInfo);
+      }catch{}
       try{
         const rows=await sb.getAll("karu_sales","select=id,date,balance_due&balance_due=gt.0&voided=eq.false&order=date.asc,id.asc");
         const old=rows.filter(s=>String(s.date)<addDays(T,-30));
@@ -65,6 +85,7 @@ export function HomeTab({user,tick,onOwed,goReports}){
       const bk=ok(mon)?breakEven(ok(mon),T):null;
       if(sn&&bk&&bk.overhead>0){ const wks=runwayWeeks(num(sn.cash)+num(sn.bank)+num(sn.petty),bk.overhead); if(wks!==null&&wks<6) L.push({k:"runway",hot:true,text:`Cash and bank cover about ${Math.max(0,Math.round(wks))} week${Math.round(wks)===1?"":"s"} of expenses.`,go:()=>goReports("business")}); }
       if(owedInfo&&owedInfo.oldN) L.push({k:"aged",hot:true,text:`${owedInfo.oldN} balance${owedInfo.oldN===1?"":"s"} over 30 days old, ${fmtK(owedInfo.oldAmt)}.`,go:onOwed});
+      if(supInfo&&supInfo.oldOutN) L.push({k:"preold",hot:true,text:`${fmtK(supInfo.oldOut)} paid on ${supInfo.oldOutN} order${supInfo.oldOutN===1?"":"s"} that have not arrived in over 30 days.`,go:()=>onSupplierOwed("open")});
       const rs=ok(rec)?reconSummary(ok(rec),T):null;
       if(rs&&rs.count){ const ds=rs.daysSince("sacco"); if(ds!==null&&ds>=14) L.push({k:"recstale",text:`Bank was last reconciled ${ds} days ago.`,go:()=>goReports("business")}); }
       if(rs&&rs.thisM.abs>=1000&&rs.thisM.abs>rs.lastM.abs) L.push({k:"recgap",text:`Reconciliation gaps are ${fmtK(rs.thisM.abs)} this month, up from ${fmtK(rs.lastM.abs)} last month.`,go:()=>goReports("business")});
@@ -95,6 +116,20 @@ export function HomeTab({user,tick,onOwed,goReports}){
           <Label>{manager?"Owed by customers":"Balances to collect"}</Label>
           <div style={{fontSize:22,fontWeight:700,color:"#E8A45B"}}>{manager?fmtK(owed.total):`${owed.n} open`}</div>
           <div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>{manager?`${owed.n} open balance${owed.n===1?"":"s"}`:"Tap to collect"}</div>
+        </Card>)}
+      {sup&&(sup.debt>0.5||sup.open>0.5)&&(
+        <Card onClick={()=>onSupplierOwed("unpaid")}>
+          <Label>Owed to suppliers</Label>
+          <div style={{fontSize:22,fontWeight:700,color:sup.debt>0.5?"#E8A45B":"#8A97A8"}}>{fmtK(sup.debt)}</div>
+          <div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>
+            {sup.debt>0.5?`${sup.debtN} supplier${sup.debtN===1?"":"s"} whose goods are already here`:"Nothing received and unpaid"}
+          </div>
+          {sup.open>0.5&&<div style={{fontSize:13,color:"#8A97A8",marginTop:6,paddingTop:6,borderTop:"1px solid #16233D"}}>
+            {fmtK(sup.open)} still to pay on {sup.openN} order{sup.openN===1?"":"s"} not yet here
+          </div>}
+          {sup.out>0.5&&<div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>
+            {fmtK(sup.out)} already paid out on those
+          </div>}
         </Card>)}
       {manager&&pace&&(
         <Card onClick={()=>goReports("sales")} style={{background:"linear-gradient(180deg,rgba(245,192,0,0.09),rgba(245,192,0,0.02))",borderColor:"rgba(245,192,0,0.22)"}}>

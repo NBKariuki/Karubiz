@@ -15,6 +15,7 @@ export default function App() {
   const [user,setUser]=useState(null); const [tab,setTab]=useState("home");
   const saleRef=useRef(null); const [layerOpen,setLayerOpen]=useState(false); const [homeTick,setHomeTick]=useState(0); const [reportsSection,setReportsSection]=useState("business");
   const [bal,setBal]=useState({cash:0,sacco:0,hasData:false});
+  const [stockSection,setStockSection]=useState(null); const [orderFilter,setOrderFilter]=useState(null);
   const [panel,setPanel]=useState(false);
   const [lapsed,setLapsed]=useState(false);
   const [teamReady,setTeamReady]=useState(false);
@@ -60,8 +61,8 @@ export default function App() {
         <button onClick={()=>setPanel(true)} style={{background:"none",border:"1px solid #1A2A4A",borderRadius:6,color:"#F5C000",padding:"5px 10px",fontSize:16,cursor:"pointer",lineHeight:1}}>☰</button>
       </div>
       <div style={{padding:16}}>
-        {activeTab==="home"&&<HomeTab user={user} tick={homeTick} onOwed={()=>saleRef.current&&saleRef.current.openOwed()} goReports={sec=>{setReportsSection(sec);setTab("reports");}}/>}
-        {activeTab==="stock"&&<StockTab user={user} onMoney={refreshBal}/>}
+        {activeTab==="home"&&<HomeTab user={user} tick={homeTick} onOwed={()=>saleRef.current&&saleRef.current.openOwed()} onSupplierOwed={f=>{setStockSection("orders");setOrderFilter(f||"unpaid");setTab("stock");}} goReports={sec=>{setReportsSection(sec);setTab("reports");}}/>}
+        {activeTab==="stock"&&<StockTab key={`${stockSection||"stock"}:${orderFilter||""}`} user={user} onMoney={refreshBal} initialSection={stockSection} initialOrderFilter={orderFilter}/>}
         {activeTab==="ledger"&&<LedgerTab user={user} onMoney={refreshBal} bal={bal} onChange={refreshBal}/>}
         {activeTab==="expenses"&&<ExpensesTab user={user} onMoney={refreshBal}/>}
         {activeTab==="reports"&&<ReportsTab key={reportsSection} user={user} bal={bal} initialSection={reportsSection}/>}
@@ -71,7 +72,7 @@ export default function App() {
     <Fab show={!layerOpen&&!panel} onNew={()=>saleRef.current&&saleRef.current.openNew()} onHistory={()=>saleRef.current&&saleRef.current.openHistory()}/>
     {panel&&<SidePanel user={user} bal={bal} onClose={()=>setPanel(false)} onChange={refreshBal} onLogout={doLogout}/>}
     <nav className="nav">{tabs.map(([id,label,icon])=>(
-      <button key={id} className={`nav-btn${activeTab===id?" on":""}`} onClick={()=>setTab(id)}><span className="ni">{icon}</span>{label}</button>
+      <button key={id} className={`nav-btn${activeTab===id?" on":""}`} onClick={()=>{setStockSection(null);setOrderFilter(null);setTab(id);}}><span className="ni">{icon}</span>{label}</button>
     ))}</nav></>);
 }
 
