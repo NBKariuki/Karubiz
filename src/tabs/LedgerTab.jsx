@@ -27,7 +27,8 @@ export function LedgerTab({user,onMoney,bal,onChange}){
   const [recAcct,setRecAcct]=useState("sacco"); const [recActual,setRecActual]=useState(""); const [recReason,setRecReason]=useState(""); const [recCause,setRecCause]=useState("");
   // Capital tab
   const [cap,setCap]=useState(null); const [capErr,setCapErr]=useState("");
-  const [capFrom,setCapFrom]=useState(""); const [capWho,setCapWho]=useState(user.full_name);
+  const [capSel,setCapSel]=useState(null); const [capWho,setCapWho]=useState(user.full_name);
+  const [capDest,setCapDest]=useState(""); const [capExpCat,setCapExpCat]=useState("Other");
   const [capAmt,setCapAmt]=useState(""); const [capDate,setCapDate]=useState(todayStr()); const [capNote,setCapNote]=useState("");
 
   const loadCapital=async()=>{
@@ -157,21 +158,40 @@ export function LedgerTab({user,onMoney,bal,onChange}){
     await recordMoney({account:incAcct,amount:a,type:"income",description:`Income: ${incNote.trim()}`,date:todayStr(),recorded_by:who});
     setSaving(false); rb(); refreshAll(); };
   const safe=fn=>async(...a)=>{ try{ await fn(...a); }catch(e){ setSaving(false); alert("Not saved. "+errMsg(e)); } };
-  const _doCapital=async()=>{
+  // Where an unexplained amount is allowed to go. The partner ones need a name alongside.
+  const slug=x=>String(x||"").toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"");
+  const CAP_DESTS=[
+    ["capital","Partner capital","money a partner put in"],
+    ["cost_stock","Stock cost","a correction to what stock cost"],
+    ["inc_sales","Sales","money taken that was never recorded as a sale"],
+    ["inc_other","Other income","money in that is not a sale"],
+    ["expense","An expense","money out that was never recorded"],
+    ["drawn","Partner drawing","money a partner took out"],
+    ["owed","Owed to a partner","the business owes them this"],
+  ];
+  const capDestAccount=()=>capDest==="capital"?"capital_"+partnerKey(capWho)
+    :capDest==="drawn"?"drawn_"+partnerKey(capWho)
+    :capDest==="owed"?"owed_"+partnerKey(capWho)
+    :capDest==="expense"?"exp_"+slug(capExpCat)
+    :capDest;
+  const capReset=()=>{setCapSel(null);setCapDest("");setCapAmt("");setCapNote("");};
+  const _doReclass=async()=>{
     const a=Number(capAmt); if(!a||a<=0){alert("Enter an amount above zero.");return;}
-    if(!capFrom){alert("Pick where the money is sitting.");return;}
+    if(!capSel){alert("Pick what you are explaining.");return;}
+    if(!capDest){alert("Pick where it belongs.");return;}
     setSaving(true);
     try{
-      const r=await sb.rpc("karu_reclassify_capital",{p:{partner:partnerKey(capWho),amount:a,from_account:capFrom,note:capNote.trim(),date:capDate,by:user.full_name}});
-      setSaving(false); setAct(null); setCapAmt(""); setCapNote(""); setCapFrom("");
+      const r=await sb.rpc("karu_reclassify",{p:{from_account:capSel.account,to_account:capDestAccount(),
+        amount:a,direction:capSel.dir,note:capNote.trim(),date:capDate,by:user.full_name}});
+      setSaving(false); setAct(null); capReset();
       await loadCapital(); await refreshAll();
-      if(r) alert(`Recorded ${fmtK(a)} as ${firstName(capWho)} capital. ${fmtK(Number(r.left_unexplained))} still unexplained in that account.`);
+      if(r) alert(`${fmtK(a)} explained as ${capDestAccount()}. Still to explain here: ${fmtK(Number(r.appeared_left_to_explain||0))} that appeared, ${fmtK(Number(r.left_left_to_explain||0))} that left.`);
     }catch(e){
       setSaving(false);
-      alert(/PGRST202|Could not find the function/.test(e.message)?"Run KARU_CAPITAL_V1.sql in Supabase.":"Not saved. "+errMsg(e));
+      alert(/PGRST202|Could not find the function/.test(e.message)?"Run KARU_RECLASSIFY_V1.sql in Supabase.":"Not saved. "+errMsg(e));
     }
   };
-  const doBank=safe(_doBank), doWithdraw=safe(_doWithdraw), doPartner=safe(_doPartner), doAllocatePetty=safe(_doAllocatePetty), doPettySpend=safe(_doPettySpend), doReconcile=safe(_doReconcile), doIncome=safe(_doIncome), doCapital=safe(_doCapital);
+  const doBank=safe(_doBank), doWithdraw=safe(_doWithdraw), doPartner=safe(_doPartner), doAllocatePetty=safe(_doAllocatePetty), doPettySpend=safe(_doPettySpend), doReconcile=safe(_doReconcile), doIncome=safe(_doIncome), doReclass=safe(_doReclass);
   const undo=async(r)=>{ if(!confirm(`Undo "${r.description||r.type}"? Opposite entries are added. Nothing is deleted.`)) return; setUndoing(r.id);
     try{ await sb.rpc("karu_money_undo",{p:{id:r.id,by:user.full_name}}); await refreshAll(); }
     catch(e){ alert(/Could not find the function|PGRST202/.test(e.message)?"Update needed: run KARU_MONEY_FIXES_V1.sql in Supabase.":"Not undone. "+errMsg(e)); }
@@ -445,8 +465,7 @@ export function LedgerTab({user,onMoney,bal,onChange}){
         // still circulating in it. The gap against what is recorded is capital nobody is named for.
         const derived=totalWorth-netProfitAll;
         const gap=derived-recorded;
-        const unexplained=Object.entries(cap.unexplained||{});
-        const appeared=unexplained.filter(([,v])=>Number(v)<0);
+        const unexplained=cap.unexplained||[];
         const R=({label,sub,value,color,bold})=>(
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:10,padding:"7px 0",borderBottom:"1px solid #16233D"}}>
             <div style={{minWidth:0}}><div style={{fontSize:14,fontWeight:bold?600:400,color:"#C2CBD6"}}>{label}</div>{sub&&<div style={{fontSize:12,color:"#8899AA",marginTop:1}}>{sub}</div>}</div>
@@ -478,24 +497,51 @@ export function LedgerTab({user,onMoney,bal,onChange}){
           {unexplained.length===0
             ?<div style={{fontSize:14,color:"#4CAF50",padding:"8px 0"}}>Nothing unexplained. Every shilling has a reason against it.</div>
             :<div style={{border:"1px solid #16233D",borderRadius:10,padding:"10px 12px",marginBottom:8}}>
-              {unexplained.map(([a,v])=>(
-                <R key={a} label={a==="opening_unexplained"?"Not recognised":"Reconciled: "+causeLabel(a.replace(/^adj_/,""))}
-                   sub={Number(v)<0?"money that appeared":"money that left"}
-                   value={fmtK(Math.abs(Number(v)))} color={Number(v)<0?"#E8A45B":"#8899AA"}/>
-              ))}
+              {unexplained.map(u=>{
+                const label=u.account==="opening_unexplained"?"Not recognised":causeLabel(String(u.account).replace(/^adj_/,""));
+                return <div key={u.account}>
+                  {Number(u.appeared_left)>0.004&&<R label={label} sub="money that appeared, still unexplained" value={fmtK(Number(u.appeared_left))} color="#E8A45B"/>}
+                  {Number(u.left_left)>0.004&&<R label={label} sub="money that left, still unexplained" value={fmtK(Number(u.left_left))} color="#8899AA"/>}
+                </div>;
+              })}
             </div>}
 
-          {appeared.length>0&&!act&&<button className="act-row" onClick={()=>setAct("capital")}><span className="act-ic">🧾</span><span style={{flex:1,minWidth:0}}><span style={{display:"block",fontSize:16,fontWeight:600}}>Record some of it as capital</span></span><span className="chev"/></button>}
-          {act==="capital"&&<ActBox title="Record capital">
-            <div style={{fontSize:13,color:"#8899AA",marginBottom:8,lineHeight:1.45}}>This does not move any money. The cash is already in the books. It only records whose capital it was.</div>
-            <Whobar who={capWho} setWho={setCapWho}/>
-            <div className="chips" style={{marginBottom:8}}>
-              {appeared.map(([a,v])=><button key={a} className={`chip${capFrom===a?" on":""}`} onClick={()=>setCapFrom(a)}>{(a==="opening_unexplained"?"Not recognised":causeLabel(a.replace(/^adj_/,"")))+" "+fmtK(Math.abs(Number(v)))}</button>)}
+          {unexplained.length>0&&!act&&<button className="act-row" onClick={()=>setAct("reclass")}><span className="act-ic">🧾</span><span style={{flex:1,minWidth:0}}><span style={{display:"block",fontSize:16,fontWeight:600}}>Explain some of it</span></span><span className="chev"/></button>}
+          {act==="reclass"&&<ActBox title="Explain money">
+            <div style={{fontSize:13,color:"#8899AA",marginBottom:8,lineHeight:1.45}}>No money moves. It is already in the books. This only records what it was.</div>
+
+            <div style={{fontSize:12,color:"#8899AA",marginBottom:4}}>What are you explaining?</div>
+            <div className="chips" style={{marginBottom:10}}>
+              {unexplained.flatMap(u=>{
+                const label=u.account==="opening_unexplained"?"Not recognised":causeLabel(String(u.account).replace(/^adj_/,""));
+                const out=[];
+                if(Number(u.appeared_left)>0.004) out.push(
+                  <button key={u.account+"-a"} className={`chip${capSel&&capSel.account===u.account&&capSel.dir==="appeared"?" on":""}`}
+                    onClick={()=>{setCapSel({account:u.account,dir:"appeared",max:Number(u.appeared_left),label});setCapAmt("");}}>
+                    {label} · {fmtK(Number(u.appeared_left))} in</button>);
+                if(Number(u.left_left)>0.004) out.push(
+                  <button key={u.account+"-l"} className={`chip${capSel&&capSel.account===u.account&&capSel.dir==="left"?" on":""}`}
+                    onClick={()=>{setCapSel({account:u.account,dir:"left",max:Number(u.left_left),label});setCapAmt("");}}>
+                    {label} · {fmtK(Number(u.left_left))} out</button>);
+                return out;
+              })}
             </div>
-            <input required type="number" value={capAmt} onChange={e=>setCapAmt(e.target.value)} placeholder="Amount (KSh)" className="lg-in"/>
-            <input type="date" value={capDate} onChange={e=>setCapDate(e.target.value)} className="lg-in"/>
-            <input value={capNote} onChange={e=>setCapNote(e.target.value)} placeholder="What it was for (optional)" className="lg-in"/>
-            <Confirm on={doCapital} off={()=>{setAct(null);setCapAmt("");setCapNote("");setCapFrom("");}} saving={saving}/>
+
+            {capSel&&<>
+              <div style={{fontSize:12,color:"#8899AA",marginBottom:4}}>Where does it belong?</div>
+              <div className="chips" style={{marginBottom:8}}>
+                {CAP_DESTS.map(([id,lbl])=><button key={id} className={`chip${capDest===id?" on":""}`} onClick={()=>setCapDest(id)}>{lbl}</button>)}
+              </div>
+              {capDest&&<div style={{fontSize:12,color:"#8899AA",marginBottom:8}}>{(CAP_DESTS.find(d=>d[0]===capDest)||[])[2]}</div>}
+              {["capital","drawn","owed"].includes(capDest)&&<Whobar who={capWho} setWho={setCapWho}/>}
+              {capDest==="expense"&&<div className="chips" style={{marginBottom:8}}>
+                {EXP_CATS.map(c=><button key={c} className={`chip${capExpCat===c?" on":""}`} onClick={()=>setCapExpCat(c)}>{c}</button>)}
+              </div>}
+              <input required type="number" value={capAmt} onChange={e=>setCapAmt(e.target.value)} placeholder={`Amount, up to ${fmtK(capSel.max)}`} className="lg-in"/>
+              <input type="date" value={capDate} onChange={e=>setCapDate(e.target.value)} className="lg-in"/>
+              <input value={capNote} onChange={e=>setCapNote(e.target.value)} placeholder="What it actually was (worth writing)" className="lg-in"/>
+              <Confirm on={doReclass} off={()=>{setAct(null);capReset();}} saving={saving}/>
+            </>}
           </ActBox>}
         </div>;
       })()}
