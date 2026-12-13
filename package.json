@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint --ext .js,.jsx src/",
-    "check": "eslint --ext .js,.jsx src/ && vite build"
+    "check": "eslint --ext .js,.jsx src/ && vite build && npm run smoke",
+    "smoke": "esbuild test/run.jsx --bundle --platform=node --format=cjs --jsx=automatic --outfile=test/bundle.cjs --log-level=error && node test/boot.cjs"
   },
   "dependencies": {
     "react": "^18.2.0",
@@ -18,6 +19,8 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^4.2.1",
     "eslint": "^8.57.1",
+    "eslint-plugin-react": "^7.37.5",
+    "jsdom": "^24.1.3",
     "vite": "^5.2.0"
   },
   "engines": {

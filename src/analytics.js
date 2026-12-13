@@ -130,18 +130,22 @@ export function breakEven(monthly,today){
 // Weeks of overhead covered by cash and bank.
 export const runwayWeeks = (liquid,overhead) => overhead>0?liquid/overhead*(52/12):null;
 
-// ---------- Orders: rolling received suppliers up by month and year ----------
-// The month you are in stays open, a row per supplier. A month that has ended becomes one
-// row. A year that has ended becomes one row holding its months. Returns plain descriptors
-// so the shape can be checked without rendering anything.
+// ---------- Rolling dated rows up by month and year ----------
+// The month you are in stays open, a row each. A month that has ended becomes one row. A year
+// that has ended becomes one row holding its months. Returns plain descriptors so the shape can
+// be checked without rendering anything.
 //   { kind:"row",   row }
-//   { kind:"month"|"year", key, label, sub, totals:{items,cost,paid,bal}, children:[...] }
+//   { kind:"month"|"year", key, label, sub, totals, children:[...] }
+// dateOf pulls the YYYY-MM-DD off a row. sumKeys names the numeric fields to total. labelOne
+// turns a count into the line under a group label.
 export const MONTH_NAMES=["January","February","March","April","May","June","July","August","September","October","November","December"];
-const rollTotals = rs => rs.reduce((a,r)=>({items:a.items+num(r.items),cost:a.cost+num(r.cost),paid:a.paid+num(r.paid),bal:a.bal+num(r.bal)}),{items:0,cost:0,paid:0,bal:0});
-const nSup = n => `${n} supplier${n===1?"":"s"}`;
-export function rollUpReceived(rows,today){
+export function rollUpByMonth(rows,today,{dateOf,sumKeys,noun="supplier"}={}){
   if(!rows||!rows.length) return [];
-  const dOf=r=>String((r.o&&r.o.date)||""), ymOf=r=>dOf(r).slice(0,7), yOf=r=>dOf(r).slice(0,4);
+  const get=dateOf||(r=>String((r.o&&r.o.date)||""));
+  const keys=sumKeys||["items","cost","paid","bal"];
+  const ymOf=r=>String(get(r)||"").slice(0,7), yOf=r=>String(get(r)||"").slice(0,4);
+  const tot=rs=>keys.reduce((a,k)=>({...a,[k]:rs.reduce((n,r)=>n+num(r[k]),0)}),{});
+  const cnt=n=>`${n} ${noun}${n===1?"":"s"}`;
   const curM=String(today).slice(0,7), curY=String(today).slice(0,4);
   const out=rows.filter(r=>ymOf(r)===curM).map(row=>({kind:"row",row}));
   const months={}, years={};
@@ -152,17 +156,18 @@ export function rollUpReceived(rows,today){
   });
   Object.keys(months).sort().reverse().forEach(ym=>{
     const [yy,mm]=ym.split("-");
-    out.push({kind:"month",key:"m:"+ym,label:`${MONTH_NAMES[Number(mm)-1]} ${yy}`,sub:nSup(months[ym].length),
-      totals:rollTotals(months[ym]),children:months[ym].map(row=>({kind:"row",row}))});
+    out.push({kind:"month",key:"m:"+ym,label:`${MONTH_NAMES[Number(mm)-1]} ${yy}`,sub:cnt(months[ym].length),
+      totals:tot(months[ym]),children:months[ym].map(row=>({kind:"row",row}))});
   });
   Object.keys(years).sort().reverse().forEach(y=>{
     const byM={}; years[y].forEach(r=>{ const k=ymOf(r); (byM[k]=byM[k]||[]).push(r); });
-    const keys=Object.keys(byM).sort().reverse();
+    const ks=Object.keys(byM).sort().reverse();
     out.push({kind:"year",key:"y:"+y,label:y,
-      sub:`${keys.length} month${keys.length===1?"":"s"} · ${nSup(years[y].length)}`,
-      totals:rollTotals(years[y]),
-      children:keys.map(ym=>({kind:"month",key:"y"+y+":m"+ym,label:MONTH_NAMES[Number(ym.split("-")[1])-1],
-        sub:nSup(byM[ym].length),totals:rollTotals(byM[ym]),children:byM[ym].map(row=>({kind:"row",row}))}))});
+      sub:`${ks.length} month${ks.length===1?"":"s"} · ${cnt(years[y].length)}`,
+      totals:tot(years[y]),
+      children:ks.map(ym=>({kind:"month",key:"y"+y+":m"+ym,label:MONTH_NAMES[Number(ym.split("-")[1])-1],
+        sub:cnt(byM[ym].length),totals:tot(byM[ym]),children:byM[ym].map(row=>({kind:"row",row}))}))});
   });
   return out;
 }
+export const rollUpReceived=(rows,today)=>rollUpByMonth(rows,today);
