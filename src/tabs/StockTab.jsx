@@ -499,10 +499,10 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
   return (
     <div>
       {can(user,"orders")&&(
-        <div style={{display:"flex",gap:6,marginBottom:14}}>
-          {<button onClick={()=>setSection("orders")} style={{flex:1,padding:"8px",borderRadius:8,border:`1px solid ${section==="orders"?"#F5C000":"#1A2A4A"}`,background:section==="orders"?"rgba(245,192,0,0.1)":"transparent",color:section==="orders"?"#F5C000":"#8899AA",fontSize:15,fontWeight:600,cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Orders</button>}
-          {<button onClick={()=>setSection("stock")} style={{flex:1,padding:"8px",borderRadius:8,border:`1px solid ${section==="stock"?"#F5C000":"#1A2A4A"}`,background:section==="stock"?"rgba(245,192,0,0.1)":"transparent",color:section==="stock"?"#F5C000":"#8899AA",fontSize:15,fontWeight:600,cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Stock</button>}
-          {can(user,"users")&&<button onClick={()=>setSection("count")} style={{flex:1,padding:"8px",borderRadius:8,border:`1px solid ${section==="count"?"#F5C000":"#1A2A4A"}`,background:section==="count"?"rgba(245,192,0,0.1)":"transparent",color:section==="count"?"#F5C000":"#8899AA",fontSize:15,fontWeight:600,cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Count</button>}
+        <div className="tabs">
+          <button className={section==="orders"?"on":""} onClick={()=>setSection("orders")}>Orders</button>
+          <button className={section==="stock"?"on":""} onClick={()=>setSection("stock")}>Stock</button>
+          {can(user,"users")&&<button className={section==="count"?"on":""} onClick={()=>setSection("count")}>Count</button>}
         </div>
       )}
       {section==="count"?(()=>{

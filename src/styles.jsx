@@ -23,7 +23,18 @@ export const GS = () => (
     .pick-btn{display:flex;justify-content:space-between;align-items:center;width:100%;background:#0F1A3A;border:1.5px solid #3A5084;border-radius:8px;padding:12px 12px;color:#FFFFFF;font-size:16px;text-align:left;cursor:pointer;font-family:'DM Sans',sans-serif} .pick-btn.need{border-color:#F5C000;background:#17203F;color:#F5C000;font-weight:700} .pick-btn.done{border-color:#4CD97B} .pick-btn.open{border-color:#A8D8FF;box-shadow:0 0 0 3px rgba(168,216,255,0.22)} .pick-btn .chev{transform:rotate(45deg);margin-right:4px} .pick-btn.open .chev{transform:rotate(-135deg)}
     .pick-panel{background:#0A1128;border:1px solid #1A2A4A;border-radius:10px;padding:2px 12px 14px;margin-top:8px}
       .grp-l{font-size:12px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:var(--g,#8A97A8);margin:14px 0 8px}
+    /* Top level: one solid bar, so it does not read as another row of filters. */
+    .tabs{display:flex;background:#0A1128;border:1px solid #1A2A4A;border-radius:10px;padding:3px;gap:3px;margin-bottom:12px}
+    .tabs button{flex:1;padding:9px 6px;border:none;border-radius:8px;background:transparent;color:#8899AA;font-size:15px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif}
+    .tabs button.on{background:#F5C000;color:#050A1F}
     .chips{display:flex;flex-wrap:wrap;gap:8px}
+    /* Second level: one line that scrolls, lighter weight, never wraps under the action. */
+    .subbar{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+    .subbar .chips{flex:1;min-width:0;flex-wrap:nowrap;overflow-x:auto;gap:6px;padding-bottom:2px;scrollbar-width:none}
+    .subbar .chips::-webkit-scrollbar{display:none}
+    .subbar .chip{flex:0 0 auto;padding:5px 11px;border-width:1px;border-color:#1A2A4A;font-size:13px;color:#8899AA}
+    .subbar .chip.on{background:transparent;border-color:#F5C000;color:#F5C000;font-weight:600}
+    .subbar .act{flex:0 0 auto}
     .chip{padding:8px 13px;border:1.5px solid var(--g,#2E4472);border-radius:100px;background:transparent;color:var(--g,#C2CBD6);font-size:14px;font-weight:500;cursor:pointer;font-family:'DM Sans',sans-serif} .chip:active{opacity:0.7} .chip.on{background:var(--g,#F5C000);color:#050A1F;font-weight:700}
     .seg{display:inline-flex;border:1px solid #2E4472;border-radius:8px;overflow:hidden} .seg button{padding:8px 16px;background:transparent;border:none;border-right:1px solid #2E4472;color:#C2CBD6;font-size:14px;font-weight:500;cursor:pointer;font-family:'DM Sans',sans-serif} .seg button:last-child{border-right:none} .seg button.on{background:rgba(245,192,0,0.16);color:#F5C000;font-weight:600}
     .btn-y{background:#F5C000;color:#050A1F;border:none;padding:11px 18px;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif} .btn-y:disabled{background:#444;color:#888;cursor:not-allowed}

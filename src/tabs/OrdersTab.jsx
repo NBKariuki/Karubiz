@@ -435,12 +435,12 @@ export function OrdersTab({user,onMoney,initialFilter}){
 
   return (
     <div>
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12,gap:8}}>
-        <div className="chips" style={{margin:0}}>
+      <div className="subbar">
+        <div className="chips">
           {[["open","Open"],["unpaid","Unpaid"],["draft","Drafts"],["received","Received"],["all","All"]].map(([id,l])=>(
             <button key={id} className={`chip${filter===id?" on":""}`} onClick={()=>setFilter(id)}>{l}</button>))}
         </div>
-        <button className="btn-y" onClick={()=>setWiz({step:1,subs:[blankSub()]})} style={{fontSize:15,padding:"9px 16px",whiteSpace:"nowrap"}}>+ New</button>
+        <button className="btn-y act" onClick={()=>setWiz({step:1,subs:[blankSub()]})} style={{fontSize:14,padding:"8px 14px",whiteSpace:"nowrap"}}>+ New</button>
       </div>
       {(()=>{
         // Goods in the building that have not been paid for. Receiving moves no money, so this
