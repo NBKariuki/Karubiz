@@ -55,10 +55,12 @@ export default function App() {
   const activeTab = tabs.some(t=>t[0]===tab)?tab:tabs[0][0];
   return (<><GS/>
     <div className="shell">
-      <div style={{padding:"12px 16px",display:"flex",alignItems:"center",justifyContent:"space-between",background:"#050A1F",position:"sticky",top:0,zIndex:40,borderBottom:"1px solid #0A1128"}}>
-        <span style={{fontSize:16,fontWeight:600,color:"#F5C000",letterSpacing:"0.08em"}}>KARU</span>
-        <span style={{fontSize:12,color:"#8A97A8"}}>{user.full_name.split(" ")[0]} · {ROLES[user.role].label}</span>
-        <button onClick={()=>setPanel(true)} style={{background:"none",border:"1px solid #1A2A4A",borderRadius:6,color:"#F5C000",padding:"5px 10px",fontSize:16,cursor:"pointer",lineHeight:1}}>☰</button>
+      <div style={{padding:"11px 16px",position:"sticky",top:0,zIndex:40,background:"#050A1F",borderBottom:"1px solid #0A1128",textAlign:"center"}}>
+        <div style={{fontSize:19,fontWeight:700,color:"#F5C000",letterSpacing:"0.14em",lineHeight:1.15}}>KARU</div>
+        <div style={{fontSize:10.5,fontWeight:600,color:"#8A97A8",letterSpacing:"0.34em",textTransform:"uppercase",marginTop:2}}>Furniture</div>
+        <div style={{fontSize:11.5,color:"#6B7A8D",marginTop:4}}>{user.full_name.split(" ")[0]} · {ROLES[user.role].label}</div>
+        <button onClick={()=>setPanel(true)} aria-label="Menu"
+          style={{position:"absolute",right:14,top:"50%",transform:"translateY(-50%)",background:"none",border:"1px solid #1A2A4A",borderRadius:6,color:"#F5C000",padding:"5px 10px",fontSize:16,cursor:"pointer",lineHeight:1}}>☰</button>
       </div>
       <div style={{padding:16}}>
         {activeTab==="home"&&<HomeTab user={user} tick={homeTick} onOwed={()=>saleRef.current&&saleRef.current.openOwed()} onSupplierOwed={f=>{setStockSection("orders");setOrderFilter(f||"unpaid");setTab("stock");}} goReports={sec=>{setReportsSection(sec);setTab("reports");}}/>}

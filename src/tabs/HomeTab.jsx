@@ -41,9 +41,13 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
         // Two different things, deliberately kept apart. Goods received and not paid for is a
         // debt. A balance on an order that has not arrived is a commitment, not a debt.
         const os=await sb.getAll("karu_orders","select=id,order_no,date,suppliers&order=date.asc,id.asc");
-        let debt=0, debtN=0, open=0, openN=0, out=0, outN=0, oldOut=0, oldOutN=0;
+        let debt=0, debtN=0, open=0, openN=0, out=0, outN=0, oldOut=0, oldOutN=0, activeN=0;
         const cut=addDays(T,-30);
-        os.forEach(o=>(o.suppliers||[]).forEach(sp=>{
+        os.forEach(o=>{
+          // Active: placed with a supplier and the goods are not here yet. A draft has not been
+          // placed, so it is not waiting on anything.
+          if((o.suppliers||[]).some(sp=>(sp.status==="ordered")&&!sp.received_trip_no)) activeN++;
+          (o.suppliers||[]).forEach(sp=>{
           const st=sp.status==="pending"?"draft":(sp.status||"draft");
           if(st==="cancelled") return;
           const cost=(sp.items||[]).reduce((t,i)=>t+(num(i.qty||1)*num(i.est_cost||0)),0);
@@ -54,8 +58,9 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
           if(bal>0.5){ open+=bal; openN++; }
           const pre=num(sp.deposit_paid||0);
           if(pre>0.5){ out+=pre; outN++; if(String(o.date||"")<cut){ oldOut+=pre; oldOutN++; } }
-        }));
-        supInfo={debt,debtN,open,openN,out,outN,oldOut,oldOutN};
+          });
+        });
+        supInfo={debt,debtN,open,openN,out,outN,oldOut,oldOutN,activeN};
         if(live) setSup(supInfo);
       }catch{}
       try{
@@ -113,26 +118,39 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
         <div style={{fontSize:26,fontWeight:700,color:"#F5C000"}}>{today?fmtK(today.total):"..."}</div>
         <div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>{today?`${today.n} sale${today.n===1?"":"s"}`:""}</div>
       </Card>}
-      {owed&&(manager||owed.n>0)&&(
-        <Card onClick={onOwed}>
-          <Label>{manager?"Owed by customers":"Balances to collect"}</Label>
-          <div style={{fontSize:22,fontWeight:700,color:"#E8A45B"}}>{manager?fmtK(owed.total):`${owed.n} open`}</div>
-          <div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>{manager?`${owed.n} open balance${owed.n===1?"":"s"}`:"Tap to collect"}</div>
-        </Card>)}
-      {sup&&(sup.debt>0.5||sup.open>0.5)&&(
-        <Card onClick={()=>onSupplierOwed("unpaid")}>
-          <Label>Owed to suppliers</Label>
-          <div style={{fontSize:22,fontWeight:700,color:sup.debt>0.5?"#E8A45B":"#8A97A8"}}>{fmtK(sup.debt)}</div>
-          <div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>
-            {sup.debt>0.5?`${sup.debtN} supplier${sup.debtN===1?"":"s"} whose goods are already here`:"Nothing received and unpaid"}
-          </div>
-          {sup.open>0.5&&<div style={{fontSize:13,color:"#8A97A8",marginTop:6,paddingTop:6,borderTop:"1px solid #16233D"}}>
-            {fmtK(sup.open)} still to pay on {sup.openN} order{sup.openN===1?"":"s"} not yet here
+      {(()=>{
+        // One tile per thing that needs attention, each with its own tint. A tile with nothing
+        // in it does not appear at all, so an empty day shows an empty top.
+        const tiles=[];
+        if(owed&&(manager?owed.total>0.5:owed.n>0)) tiles.push({k:"cust",wide:true,tint:"#E8A45B",
+          label:manager?"Owed by customers":"Balances to collect",
+          value:manager?fmtK(owed.total):String(owed.n),
+          note:manager?`${owed.n} open balance${owed.n===1?"":"s"}`:"Tap to collect",
+          go:onOwed});
+        if(sup&&sup.debt>0.5) tiles.push({k:"sup",tint:"#E85B5B",
+          label:"Owed to suppliers",value:fmtK(sup.debt),
+          note:`${sup.debtN} whose goods are here`,go:()=>onSupplierOwed("unpaid")});
+        if(sup&&sup.activeN>0) tiles.push({k:"act",tint:"#F5C000",
+          label:"Active orders",value:String(sup.activeN),
+          note:sup.open>0.5?`${fmtK(sup.open)} still to pay`:"placed, not here yet",
+          go:()=>onSupplierOwed("open")});
+        if(!tiles.length) return null;
+        const Tile=({t,style})=>(
+          <div onClick={t.go} style={{background:`linear-gradient(180deg,${t.tint}1A,${t.tint}08)`,
+              border:`1px solid ${t.tint}44`,borderLeft:`3px solid ${t.tint}`,borderRadius:10,
+              padding:"12px 14px",cursor:"pointer",minWidth:0,...style}}>
+            <div style={{fontSize:11.5,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.06em"}}>{t.label}</div>
+            <div style={{fontSize:23,fontWeight:700,color:t.tint,marginTop:3,lineHeight:1.15}}>{t.value}</div>
+            <div style={{fontSize:12,color:"#8A97A8",marginTop:2}}>{t.note}</div>
+          </div>);
+        const wide=tiles.filter(t=>t.wide), rest=tiles.filter(t=>!t.wide);
+        return (<div style={{marginBottom:10}}>
+          {wide.map(t=><Tile key={t.k} t={t} style={{marginBottom:rest.length?8:0}}/>)}
+          {rest.length>0&&<div style={{display:"flex",gap:8}}>
+            {rest.map(t=><Tile key={t.k} t={t} style={{flex:1}}/>)}
           </div>}
-          {sup.out>0.5&&<div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>
-            {fmtK(sup.out)} already paid out on those
-          </div>}
-        </Card>)}
+        </div>);
+      })()}
       {manager&&pace&&(
         <Card onClick={()=>goReports("sales")} style={{background:"linear-gradient(180deg,rgba(245,192,0,0.09),rgba(245,192,0,0.02))",borderColor:"rgba(245,192,0,0.22)"}}>
           <Label>This month</Label>
