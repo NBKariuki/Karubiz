@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { can, fmtK, sb, todayStr } from "../lib";
+import { can, fmtK, getMoney, sb, todayStr } from "../lib";
 import { addDays, breakEven, runwayWeeks, num, paceFrom, pctDelta, rangesFor, reconSummary, TONE, typeStatuses } from "../analytics";
 
 const Card = ({children,onClick,style}) => <div className="card" onClick={onClick} style={{marginBottom:10,cursor:onClick?"pointer":"default",...style}}>{children}</div>;
@@ -52,7 +52,7 @@ export function HomeTab({user,tick,onOwed,goReports}){
         sb.rpc("karu_biz_snapshot",{p_asof:T}),
         sb.rpc("karu_type_overview",{p_today:T}),
         sb.get("karu_v_type_weekly",`select=*&week=gte.${addDays(T,-100)}&order=week.asc`),
-        sb.get("karu_money","select=*&type=eq.reconciliation&order=date.desc&limit=500"),
+        getMoney("select=*&type=eq.reconciliation&order=date.desc&limit=500"),
         sb.get("karu_v_biz_monthly","select=*&order=month.asc"),
       ]);
       const ok=r=>r.status==="fulfilled"?r.value:null;

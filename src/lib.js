@@ -135,13 +135,21 @@ export const sb = {
 export const logAudit = async d => { try { await sb.postQuiet("karu_audit",d); } catch(e){ console.error(e); } };
 // Throws when the entry is not saved, so a failed money entry is never silent.
 export const recordMoney = async rows => { await sb.postQuiet("karu_money", Array.isArray(rows)?rows:[rows]); };
+// Every entry in the ledger has a counterpart row on a classification account so the books
+// balance. Those are bookkeeping, never shown and never counted twice. The fallback is for a
+// database that has not had KARU_PAIRED_LEDGER_V1.sql run against it yet.
+export const getMoney = async (query, all=false) => {
+  const run = q => all ? sb.getAll("karu_money", q) : sb.get("karu_money", q);
+  try { return await run(query+"&counter=eq.false"); }
+  catch(e){ if(!/42703|counter/.test(e&&e.message||"")) throw e; return await run(query); }
+};
 export const fetchBalances = async () => {
   try {
-    const rows = await sb.getAll("karu_money","select=account,amount");
+    const rows = await getMoney("select=account,amount", true);
     const b = {cash:0,sacco:0,petty:0};
     rows.forEach(r=>{ b[r.account]=(b[r.account]||0)+Number(r.amount); });
     return {...b, hasData: rows.length>0};
-  } catch { return {cash:0,sacco:0,petty:0,hasData:false}; }
+  } catch(e) { console.error("balances:",e); return {cash:0,sacco:0,petty:0,hasData:false}; }
 };
 export function pwStrength(pw){
   if(pw.length<8) return "At least 8 characters.";

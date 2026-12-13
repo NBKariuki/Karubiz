@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { errMsg, fmtK, isDirect, sb, todayStr } from "../lib";
+import { errMsg, fmtK, getMoney, isDirect, sb, todayStr } from "../lib";
 import { fmt, num, pctChange, pctDelta, ptsDelta, TONE, trendOf, pd, ds, addDays, clampDay, rangesFor, ewma, sdev, sumOf, weekStart, STATUS_COLOR, statusFor, planNote, reconSummary, causeLabel, breakEven, runwayWeeks, daysIn } from "../analytics";
 
 
@@ -93,15 +93,16 @@ export function ReportsTab({user,bal,initialSection}){
     (async()=>{
       try{
         const R=rangesFor(period,todayStr());
-        const [cur,prev,snap,snapPrev,monthly,rec]=await Promise.all([
+        const [cur,prev,snap,snapPrev,monthly,rec,health]=await Promise.all([
           sb.rpc("karu_biz_period",{p_from:R.from,p_to:R.to}),
           R.pFrom?sb.rpc("karu_biz_period",{p_from:R.pFrom,p_to:R.pTo}):Promise.resolve(null),
           sb.rpc("karu_biz_snapshot",{p_asof:R.to}),
           R.pTo?sb.rpc("karu_biz_snapshot",{p_asof:R.pTo}):Promise.resolve(null),
           sb.get("karu_v_biz_monthly","select=*&order=month.asc"),
-          sb.get("karu_money","select=*&type=eq.reconciliation&order=date.desc&limit=500").catch(()=>[]),
+          getMoney("select=*&type=eq.reconciliation&order=date.desc&limit=500").catch(()=>[]),
+          sb.rpc("karu_ledger_check",{}).catch(()=>null),
         ]);
-        if(live){ setAn({cur,prev,snap,snapPrev,monthly:monthly||[],rec:rec||[],R}); setAnErr(""); }
+        if(live){ setAn({cur,prev,snap,snapPrev,monthly:monthly||[],rec:rec||[],health,R}); setAnErr(""); }
       }catch(e){
         if(live){ const m=errMsg(e); setAnErr(/could not find|does not exist|karu_biz|karu_v_/i.test(m)?"Analytics are not installed yet. Run KARU_ANALYTICS_V1.sql in the Supabase SQL editor, then refresh.":m); }
       }
@@ -171,7 +172,7 @@ export function ReportsTab({user,bal,initialSection}){
         const all=await sb.getAll("karu_stock","select=*&order=trip_no.asc");
         dl("stock",all.map(s=>({trip_no:s.trip_no,date_in:s.date_in,item:s.name,category:s.category,qty_in:s.qty_in,qty_sold:s.qty_sold,qty_adjusted:s.qty_adjusted||0,qty_available:s.qty_in-s.qty_sold-(s.qty_adjusted||0),unit_cost:s.unit_cost,selling_price:s.selling_price,stock_value:(s.qty_in-s.qty_sold-(s.qty_adjusted||0))*s.unit_cost})));
       } else if(kind==="money"){
-        const all=await sb.getAll("karu_money","select=*&order=date.desc,created_at.desc");
+        const all=await getMoney("select=*&order=date.desc,created_at.desc", true);
         dl("money",all.map(m=>({date:m.date,account:m.account,type:m.type,amount:m.amount,description:m.description,ref:m.ref,partner:m.partner,recorded_by:m.recorded_by})));
       } else if(kind==="losses"){
         const all=await sb.getAll("karu_losses","select=*&order=date.desc");
@@ -282,6 +283,17 @@ export function ReportsTab({user,bal,initialSection}){
         <Kpi label="Owed by customers" value={fmtK(num(snap.receivables))} color="#E8A45B" sub={`${num(snap.open_balances)} open balance${num(snap.open_balances)===1?"":"s"}`} onClick={()=>setDrill(drillOwed())}/>
         <Kpi label="Stock at cost" value={fmtK(stockCost)} color="#8899AA" sub={`Retail ${fmtK(stockRetail)}`}/>
       </div>
+      {(()=>{
+        // Every entry in the ledger must sum to zero. Anything else is a bug, and it shows here
+        // the day it happens rather than at the next audit.
+        const h=an.health; if(!h) return null;
+        const bad=num(h.bad_entries);
+        if(bad===0) return <div style={{fontSize:12,color:"#8899AA",marginBottom:10,textAlign:"center"}}>Ledger balances across {num(h.rows).toLocaleString()} entries</div>;
+        return <div style={{background:"rgba(232,91,91,0.1)",border:"1px solid rgba(232,91,91,0.35)",borderRadius:10,padding:12,marginBottom:10}}>
+          <div style={{fontSize:13,fontWeight:600,color:"#E85B5B",marginBottom:4}}>Ledger does not balance</div>
+          <div style={{fontSize:12,color:"#8899AA",lineHeight:1.45}}>{bad} {bad===1?"entry does":"entries do"} not add up, {fmtK(Math.abs(num(h.bad_amount)))} in total. Run the query in KARU_PAIRED_LEDGER_V1.sql against karu_v_ledger_health to see which.</div>
+        </div>;
+      })()}
       {(()=>{
         const T=todayStr(), bk=breakEven(an.monthly,T); if(!bk.be) return null;
         const [yy,mm,dd]=T.split("-").map(Number), left=daysIn(yy,mm)-dd+1;

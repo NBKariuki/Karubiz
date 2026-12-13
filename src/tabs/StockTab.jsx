@@ -109,7 +109,7 @@ export function StockTab({user,onMoney}){
       await sb.patch("karu_trips",t.id,{total_cost:Number(t.total_cost)+addedCost});
       const pf=t.paid_from||"sacco"; const ashort=lockStaff.split(" ")[0];
       try{
-      if(pf==="personal") await recordMoney({account:"owed_"+ashort.toLowerCase(),amount:addedCost,type:"trip_personal",partner:lockStaff,description:`${t.trip_no} extra items (paid by ${ashort})`,date:t.date,recorded_by:lockStaff});
+      if(pf==="personal") await recordMoney({account:"owed_"+ashort.toLowerCase(),amount:addedCost,type:"trip_personal",partner:lockStaff,ref:t.trip_no,description:`${t.trip_no} extra items (paid by ${ashort})`,date:t.date,recorded_by:lockStaff});
       else await recordMoney({account:pf,amount:-addedCost,type:"trip",ref:t.trip_no,description:`${t.trip_no} extra items`,date:t.date,recorded_by:lockStaff});
       }catch(e2){ try{ for(const r of (added||[])) await sb.del("karu_stock",r.id); await sb.patch("karu_trips",t.id,{total_cost:Number(t.total_cost)}); }catch{ throw new Error("Items were added but the money was NOT recorded. Check this trip and the Ledger."); } throw e2; }
       if(onMoney) onMoney();
@@ -270,7 +270,11 @@ export function StockTab({user,onMoney}){
     }
     setSaving(true); setErr("");
     try{
-      const tripNo=`KARU-TRIP-${String(trips.length+1).padStart(3,"0")}`;
+      // The database hands out the number. Counting rows in the browser produced duplicates.
+      let tripNo;
+      try{ tripNo=await sb.rpc("karu_next_trip_no",{}); }
+      catch(e){ if(!/PGRST202|Could not find the function/.test(e.message)) throw e;
+        tripNo=`KARU-TRIP-${String(trips.length+1).padStart(3,"0")}`; }
       const totalCost=vi.reduce((s,i)=>s+(Number(i.qty_in)*Number(i.unit_cost)),0);
       // If this trip is importing a received order, any deposits already paid on that order
       // ALREADY left the account — so only deduct the remaining balance to avoid double-counting.
@@ -282,7 +286,7 @@ export function StockTab({user,onMoney}){
       const tshort=trip.created_by.split(" ")[0];
       try{
       if(trip.paid_from==="personal"){
-        if(cashToDeduct>0) await recordMoney({account:"owed_"+tshort.toLowerCase(),amount:cashToDeduct,type:"trip_personal",partner:trip.created_by,description:`${tripNo} (paid by ${tshort})${alreadyPaid>0?` · ${fmtK(alreadyPaid)} deposit already paid`:""}`,date:trip.date,recorded_by:trip.created_by});
+        if(cashToDeduct>0) await recordMoney({account:"owed_"+tshort.toLowerCase(),amount:cashToDeduct,type:"trip_personal",partner:trip.created_by,ref:tripNo,description:`${tripNo} (paid by ${tshort})${alreadyPaid>0?` · ${fmtK(alreadyPaid)} deposit already paid`:""}`,date:trip.date,recorded_by:trip.created_by});
       } else {
         if(cashToDeduct>0) await recordMoney({account:trip.paid_from,amount:-cashToDeduct,type:"trip",ref:tripNo,description:`Sourcing ${tripNo}${alreadyPaid>0?` · balance after ${fmtK(alreadyPaid)} deposit`:""}`,date:trip.date,recorded_by:trip.created_by});
       }

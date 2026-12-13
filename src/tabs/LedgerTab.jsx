@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { RECON_CAUSES, causeLabel } from "../analytics";
-import { BIZ, EXP_CATS, EXP_LEGACY, PARTNERS, bizPhones, can, firstName, fmtK, isDirect, logAudit, makeAvgCost, partnerKey, errMsg, recordMoney, saleCost, sb, shareOf, sumDirect, todayStr } from "../lib";
+import { BIZ, EXP_CATS, EXP_LEGACY, PARTNERS, bizPhones, can, firstName, fmtK, isDirect, logAudit, makeAvgCost, getMoney, partnerKey, errMsg, recordMoney, saleCost, sb, shareOf, sumDirect, todayStr } from "../lib";
 import { LoansTab } from "../tabs/LoansTab";
 import { ActBox } from "../screens/ActBox";
 import { Whobar } from "../screens/Whobar";
@@ -29,7 +29,7 @@ export function LedgerTab({user,onMoney,bal,onChange}){
   const [pl,setPl]=useState({sales:[],stock:[],expenses:[],losses:[]});
   const load=async()=>{ setLoading(true); try{
     const [m,sales,stock,expenses,losses]=await Promise.all([
-      sb.getAll("karu_money","select=*&order=created_at.desc"),
+      getMoney("select=*&order=created_at.desc", true),
       sb.getAll("karu_sales","select=*&voided=eq.false"),
       sb.getAll("karu_stock","select=*"),
       sb.getAll("karu_expenses","select=*"),
@@ -76,6 +76,7 @@ export function LedgerTab({user,onMoney,bal,onChange}){
     await recordMoney([{account:"sacco",amount:-a,type:"withdraw",description:"Withdrew to cash",date:todayStr(),recorded_by:who},{account:"cash",amount:a,type:"withdraw",description:"Withdrew to cash",date:todayStr(),recorded_by:who}]);
     setSaving(false); rb(); refreshAll(); };
   const _doPartner=async()=>{ const a=Number(amt); if(!a||a<=0)return;
+    if(!bal.hasData){alert("Balances have not loaded yet. Check the connection and reopen the Ledger before recording partner money.");return;}
     const short=who.split(" ")[0]; const sk=short.toLowerCase();
     const owedNow=Number(bal["owed_"+sk]||0);
     if(dir==="in"){
@@ -121,16 +122,27 @@ export function LedgerTab({user,onMoney,bal,onChange}){
     await recordMoney([{account:pcFrom,amount:-a,type:"petty_allocate",description:"Petty cash top-up",date:todayStr(),recorded_by:who},{account:"petty",amount:a,type:"petty_allocate",description:"Petty cash top-up",date:todayStr(),recorded_by:who}]);
     setSaving(false); rb(); refreshAll(); };
   const _doPettySpend=async()=>{ const a=Number(amt); if(!a)return; if(!pcNote.trim()){alert("Add a note.");return;} setSaving(true);
-    await recordMoney({account:"petty",amount:-a,type:"petty_spend",description:`${pcCat}: ${pcNote}`,date:todayStr(),recorded_by:who});
-    // The spend is the real expense — record it so it appears in the Expenses tab, tagged as petty.
-    await sb.post("karu_expenses",{date:todayStr(),category:"Petty cash",description:`${pcCat}: ${pcNote}`,amount:a,recorded_by:who,paid_from:"petty"});
+    // The spend is the real expense, so it is written first and the money row carries its id in ref.
+    const [row]=await sb.post("karu_expenses",{date:todayStr(),category:"Petty cash",description:`${pcCat}: ${pcNote}`,amount:a,recorded_by:who,paid_from:"petty"});
+    try{ await recordMoney({account:"petty",amount:-a,type:"petty_spend",ref:String(row.id),description:`${pcCat}: ${pcNote}`,date:todayStr(),recorded_by:who}); }
+    catch(e){ try{ await sb.del("karu_expenses",row.id); }catch{ throw new Error("The expense was saved but the money was not recorded. Delete it in the Expenses tab and enter it again."); } throw e; }
     setSaving(false); rb(); refreshAll(); };
-  const _doReconcile=async()=>{ const cur=recAcct==="cash"?bal.cash:recAcct==="petty"?bal.petty:bal.sacco; const diff=Number(recActual)-cur;
-    if(recActual===""){alert("Enter actual balance.");return;} if(diff===0){alert("No difference.");return;} if(!recCause){alert("Pick what the gap was for.");return;}
+  // The database reads the balance and writes the correction in one call. The app never does this
+  // arithmetic: a balance that failed to load reads as zero, and the correction would be the whole balance.
+  const _doReconcile=async()=>{
+    if(!bal.hasData){alert("Balances have not loaded yet. Check the connection and reopen the Ledger before reconciling.");return;}
+    if(recActual===""){alert("Enter actual balance.");return;}
+    if(!recCause){alert("Pick what the gap was for.");return;}
     setSaving(true);
-    await recordMoney({account:recAcct,amount:diff,type:"reconciliation",description:`Reconciliation (${causeLabel(recCause)})${recReason.trim()?": "+recReason.trim():""}`,ref:"cause:"+recCause,date:todayStr(),recorded_by:user.full_name});
-    await logAudit({trip_no:null,record_id:null,action:"reconcile",field_changed:recAcct.toUpperCase(),old_value:String(Math.round(cur)),new_value:String(Math.round(Number(recActual))),reason:recReason.trim()||causeLabel(recCause),changed_by:user.full_name});
-    setSaving(false); rb(); refreshAll(); };
+    try{
+      const r=await sb.rpc("karu_reconcile",{p:{account:recAcct,actual:Number(recActual),cause:recCause,cause_label:causeLabel(recCause),note:recReason.trim(),date:todayStr(),by:user.full_name}});
+      setSaving(false); rb(); await refreshAll();
+      if(r) alert(`Corrected by ${fmtK(Number(r.diff))}. ${acctLabel(recAcct)} now reads ${fmtK(Number(r.now))}.`);
+    }catch(e){
+      setSaving(false);
+      alert(/PGRST202|Could not find the function/.test(e.message)?"Update needed: run KARU_RECONCILE_V1.sql in Supabase.":"Not saved. "+errMsg(e));
+    }
+  };
   const _doIncome=async()=>{ const a=Number(amt); if(!a||a<=0){alert("Enter an amount.");return;} if(!incNote.trim()){alert("Say what it is.");return;} setSaving(true);
     await recordMoney({account:incAcct,amount:a,type:"income",description:`Income: ${incNote.trim()}`,date:todayStr(),recorded_by:who});
     setSaving(false); rb(); refreshAll(); };
@@ -220,7 +232,9 @@ export function LedgerTab({user,onMoney,bal,onChange}){
             <input required type="number" value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (KSh)" className="lg-in"/><Whobar who={who} setWho={setWho}/><Confirm on={doPettySpend} off={rb} saving={saving}/></ActBox>}
           {act==="income"&&<ActBox title="Other income"><div className="tog" style={{marginBottom:8}}>{ACCTS.slice(0,2).map(([id,l])=><button key={id} className={`tog-btn${incAcct===id?" on":""}`} onClick={()=>setIncAcct(id)}>{l}</button>)}</div><input required type="number" value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (KSh)" autoFocus className="lg-in"/><input value={incNote} onChange={e=>setIncNote(e.target.value)} placeholder="What is it? e.g. bank interest" className="lg-in"/><Whobar who={who} setWho={setWho}/><Confirm on={doIncome} off={rb} saving={saving}/></ActBox>}
           {act==="reconcile"&&<ActBox title="Reconcile a balance"><div className="tog" style={{marginBottom:8}}>{ACCTS.map(([id,l])=><button key={id} className={`tog-btn${recAcct===id?" on":""}`} onClick={()=>setRecAcct(id)}>{l}</button>)}</div>
-            <div style={{fontSize:14,color:"#8899AA",marginBottom:8}}>App shows: {fmtK(recAcct==="cash"?bal.cash:recAcct==="petty"?bal.petty:bal.sacco)}</div>
+            {bal.hasData
+              ?<div style={{fontSize:14,color:"#8899AA",marginBottom:8}}>App shows: {fmtK(recAcct==="cash"?bal.cash:recAcct==="petty"?bal.petty:bal.sacco)}</div>
+              :<div style={{fontSize:14,color:"#E85B5B",marginBottom:8,border:"1px solid rgba(232,91,91,0.35)",borderRadius:8,padding:"8px 10px",lineHeight:1.4}}>Balances have not loaded. Reconciling now could write a correction the size of the whole balance, so it is blocked until they load.</div>}
             <input required type="number" step="0.01" value={recActual} onChange={e=>setRecActual(e.target.value)} placeholder="Actual balance (KSh)" autoFocus className="lg-in"/>
             <div className="chips" style={{marginBottom:8}}>{RECON_CAUSES.map(([id,l])=><button key={id} className={`chip${recCause===id?" on":""}`} onClick={()=>setRecCause(id)}>{l}</button>)}</div><input value={recReason} onChange={e=>setRecReason(e.target.value)} placeholder="Note (optional)" className="lg-in"/><Confirm on={doReconcile} off={rb} saving={saving}/></ActBox>}
         </div>

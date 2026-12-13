@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { PARTNERS, STAFF, can, firstName, fmtK, errMsg, partnerKey, recordMoney, sb, todayStr } from "../lib";
+import { PARTNERS, STAFF, can, firstName, fmtK, errMsg, getMoney, partnerKey, recordMoney, sb, todayStr } from "../lib";
 import { CloseDay } from "../screens/CloseDay";
 import { StoreCredit } from "../screens/StoreCredit";
 import { BusinessSettings } from "../screens/BusinessSettings";
@@ -13,7 +13,7 @@ export function SidePanel({user,bal,onClose,onChange,onLogout}){
   const [amt,setAmt]=useState(""); const [who,setWho]=useState(user.full_name); const [dir,setDir]=useState("in"); const [acc,setAcc]=useState("sacco");
   const [openCash,setOpenCash]=useState(""); const [openSacco,setOpenSacco]=useState("");
   const [moves,setMoves]=useState([]); const [saving,setSaving]=useState(false);
-  useEffect(()=>{ sb.get("karu_money","select=*&order=created_at.desc&limit=12").then(setMoves).catch(()=>{}); },[bal]);
+  useEffect(()=>{ getMoney("select=*&order=created_at.desc&limit=12").then(setMoves).catch(()=>{}); },[bal]);
   const rb=()=>{setAmt("");setAct(null);onChange();};
   const _doOpening=async()=>{
     if(!openCash&&!openSacco) return;

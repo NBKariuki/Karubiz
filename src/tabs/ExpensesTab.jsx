@@ -18,7 +18,7 @@ export function ExpensesTab({user,onMoney}){
     setPcSaving(true);
     try{
       const [row]=await sb.post("karu_expenses",{date:todayStr(),category:pcCat,description:pcNote,amount:a,recorded_by:user.full_name,paid_from:"petty"});
-      await saveMoney(row.id,async()=>{ await recordMoney({account:"petty",amount:-a,type:"petty_spend",description:`${pcCat}: ${pcNote}`,date:todayStr(),recorded_by:user.full_name}); });
+      await saveMoney(row.id,async()=>{ await recordMoney({account:"petty",amount:-a,type:"petty_spend",ref:String(row.id),description:`${pcCat}: ${pcNote}`,date:todayStr(),recorded_by:user.full_name}); });
       if(onMoney) onMoney();
       setShowPetty(false); setPcAmt(""); setPcCat(""); setPcNote("");
       await loadExp();
@@ -47,8 +47,8 @@ export function ExpensesTab({user,onMoney}){
       const [row]=await sb.post("karu_expenses",{...form,amount:Number(form.amount)});
       const a=Number(form.amount); const short=form.recorded_by.split(" ")[0]; const lbl=`${form.category}${form.description?" · "+form.description:""}`;
       await saveMoney(row.id,async()=>{
-      if(form.paid_from==="personal") await recordMoney({account:"owed_"+short.toLowerCase(),amount:a,type:"expense_personal",partner:form.recorded_by,description:`${lbl} (paid by ${short})`,date:form.date,recorded_by:form.recorded_by});
-      else await recordMoney({account:form.paid_from,amount:-a,type:"expense",description:lbl,date:form.date,recorded_by:form.recorded_by});
+      if(form.paid_from==="personal") await recordMoney({account:"owed_"+short.toLowerCase(),amount:a,type:"expense_personal",partner:form.recorded_by,ref:String(row.id),description:`${lbl} (paid by ${short})`,date:form.date,recorded_by:form.recorded_by});
+      else await recordMoney({account:form.paid_from,amount:-a,type:"expense",ref:String(row.id),description:lbl,date:form.date,recorded_by:form.recorded_by});
       });
       if(onMoney) onMoney();
       setShowForm(false);
@@ -68,8 +68,9 @@ export function ExpensesTab({user,onMoney}){
       const oldAmt=Number(orig.amount); const newAmt=Number(editing.amount);
       const oShort=orig.recorded_by.split(" ")[0].toLowerCase(); const nShort=editing.recorded_by.split(" ")[0].toLowerCase();
       const lbl=`${editing.category}${editing.description?" · "+editing.description:""}`;
-      const revRow=orig.paid_from==="personal"?{account:"owed_"+oShort,amount:-oldAmt,type:"expense_edit_reverse",description:`Reverse (edit) ${orig.category}`,date:orig.date,recorded_by:user.full_name}:{account:orig.paid_from||"sacco",amount:oldAmt,type:"expense_edit_reverse",description:`Reverse (edit) ${orig.category}`,date:orig.date,recorded_by:user.full_name};
-      const newRow=editing.paid_from==="personal"?{account:"owed_"+nShort,amount:newAmt,type:"expense_personal",partner:editing.recorded_by,description:`${lbl} (edited)`,date:editing.date,recorded_by:user.full_name}:{account:editing.paid_from||"sacco",amount:-newAmt,type:"expense",description:`${lbl} (edited)`,date:editing.date,recorded_by:user.full_name};
+      const eref=String(editing.id);
+      const revRow=orig.paid_from==="personal"?{account:"owed_"+oShort,amount:-oldAmt,type:"expense_edit_reverse",ref:eref,description:`Reverse (edit) ${orig.category}`,date:orig.date,recorded_by:user.full_name}:{account:orig.paid_from||"sacco",amount:oldAmt,type:"expense_edit_reverse",ref:eref,description:`Reverse (edit) ${orig.category}`,date:orig.date,recorded_by:user.full_name};
+      const newRow=editing.paid_from==="personal"?{account:"owed_"+nShort,amount:newAmt,type:"expense_personal",partner:editing.recorded_by,ref:eref,description:`${lbl} (edited)`,date:editing.date,recorded_by:user.full_name}:{account:editing.paid_from||"sacco",amount:-newAmt,type:"expense",ref:eref,description:`${lbl} (edited)`,date:editing.date,recorded_by:user.full_name};
       await recordMoney([revRow,newRow]);
       try{ await sb.patch("karu_expenses",editing.id,{date:editing.date,category:editing.category,description:editing.description,amount:newAmt,recorded_by:editing.recorded_by,paid_from:editing.paid_from}); }
       catch(e2){ try{ await recordMoney([{...revRow,amount:-revRow.amount,description:"Undo failed edit"},{...newRow,amount:-newRow.amount,description:"Undo failed edit"}]); }catch{} throw e2; }
@@ -83,7 +84,7 @@ export function ExpensesTab({user,onMoney}){
     if(!confirm(`Delete this expense of ${fmtK(Number(e.amount))}? This reverses its money effect.`))return;
     try{
       const short=e.recorded_by.split(" ")[0].toLowerCase(); const amt=Number(e.amount);
-      const back=e.paid_from==="personal"?{account:"owed_"+short,amount:-amt,type:"expense_delete",description:`Deleted ${e.category}`,date:e.date,recorded_by:user.full_name}:{account:e.paid_from||"sacco",amount:amt,type:"expense_delete",description:`Deleted ${e.category}`,date:e.date,recorded_by:user.full_name};
+      const back=e.paid_from==="personal"?{account:"owed_"+short,amount:-amt,type:"expense_delete",ref:String(e.id),description:`Deleted ${e.category}`,date:e.date,recorded_by:user.full_name}:{account:e.paid_from||"sacco",amount:amt,type:"expense_delete",ref:String(e.id),description:`Deleted ${e.category}`,date:e.date,recorded_by:user.full_name};
       await recordMoney(back);
       try{ await sb.del("karu_expenses",e.id); }catch(e2){ try{ await recordMoney({...back,amount:-back.amount,description:`Restore ${e.category}`}); }catch{} throw e2; }
       await logAudit({trip_no:null,record_id:e.id,action:"delete_expense",field_changed:e.category,old_value:String(amt),new_value:"0",reason:"Expense deleted",changed_by:user.full_name});

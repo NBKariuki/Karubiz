@@ -58,8 +58,12 @@ export function OrdersTab({user,onMoney}){
   const startNew=async()=>{
     setBusy(true);
     try{
-      const nextNo=Math.max(0,...orders.map(x=>parseInt(String(x.order_no||"").replace(/\D/g,""),10)||0))+1;
-      const orderNo=`KARU-ORD-${String(nextNo).padStart(3,"0")}`;
+      // The database hands out the number, so orders and trips can never collide or repeat.
+      let orderNo;
+      try{ orderNo=await sb.rpc("karu_next_order_no",{}); }
+      catch(e){ if(!/PGRST202|Could not find the function/.test(e.message)) throw e;
+        const nextNo=Math.max(0,...orders.map(x=>parseInt(String(x.order_no||"").replace(/\D/g,""),10)||0))+1;
+        orderNo=`KARU-ORD-${String(nextNo).padStart(3,"0")}`; }
       const firstSub={supplier:"",status:"pending",deposit_paid:0,items:[{name:"",category:"living",qty:1,est_cost:0}]};
       const [created]=await sb.post("karu_orders",{order_no:orderNo,date:todayStr(),suppliers:[firstSub],est_total:0,status:"pending",notes:"",created_by:user.full_name});
       await load(created.id);
