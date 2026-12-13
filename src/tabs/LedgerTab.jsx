@@ -25,6 +25,16 @@ export function LedgerTab({user,onMoney,bal,onChange}){
   const [pcNote,setPcNote]=useState(""); const [pcCat,setPcCat]=useState("Transport"); const [pcFrom,setPcFrom]=useState("cash");
   const [incAcct,setIncAcct]=useState("sacco"); const [incNote,setIncNote]=useState(""); const [undoing,setUndoing]=useState(null);
   const [recAcct,setRecAcct]=useState("sacco"); const [recActual,setRecActual]=useState(""); const [recReason,setRecReason]=useState(""); const [recCause,setRecCause]=useState("");
+  // Capital tab
+  const [cap,setCap]=useState(null); const [capErr,setCapErr]=useState("");
+  const [capFrom,setCapFrom]=useState(""); const [capWho,setCapWho]=useState(user.full_name);
+  const [capAmt,setCapAmt]=useState(""); const [capDate,setCapDate]=useState(todayStr()); const [capNote,setCapNote]=useState("");
+
+  const loadCapital=async()=>{
+    try{ setCap(await sb.rpc("karu_partner_statement",{})); setCapErr(""); }
+    catch(e){ setCap(null); setCapErr(/PGRST202|Could not find the function/.test(e.message)?"Run KARU_CAPITAL_V1.sql in Supabase, then refresh.":errMsg(e)); }
+  };
+  useEffect(()=>{ if(tab==="capital") loadCapital(); },[tab]);
 
   const [pl,setPl]=useState({sales:[],stock:[],expenses:[],losses:[]});
   const load=async()=>{ setLoading(true); try{
@@ -147,7 +157,21 @@ export function LedgerTab({user,onMoney,bal,onChange}){
     await recordMoney({account:incAcct,amount:a,type:"income",description:`Income: ${incNote.trim()}`,date:todayStr(),recorded_by:who});
     setSaving(false); rb(); refreshAll(); };
   const safe=fn=>async(...a)=>{ try{ await fn(...a); }catch(e){ setSaving(false); alert("Not saved. "+errMsg(e)); } };
-  const doBank=safe(_doBank), doWithdraw=safe(_doWithdraw), doPartner=safe(_doPartner), doAllocatePetty=safe(_doAllocatePetty), doPettySpend=safe(_doPettySpend), doReconcile=safe(_doReconcile), doIncome=safe(_doIncome);
+  const _doCapital=async()=>{
+    const a=Number(capAmt); if(!a||a<=0){alert("Enter an amount above zero.");return;}
+    if(!capFrom){alert("Pick where the money is sitting.");return;}
+    setSaving(true);
+    try{
+      const r=await sb.rpc("karu_reclassify_capital",{p:{partner:partnerKey(capWho),amount:a,from_account:capFrom,note:capNote.trim(),date:capDate,by:user.full_name}});
+      setSaving(false); setAct(null); setCapAmt(""); setCapNote(""); setCapFrom("");
+      await loadCapital(); await refreshAll();
+      if(r) alert(`Recorded ${fmtK(a)} as ${firstName(capWho)} capital. ${fmtK(Number(r.left_unexplained))} still unexplained in that account.`);
+    }catch(e){
+      setSaving(false);
+      alert(/PGRST202|Could not find the function/.test(e.message)?"Run KARU_CAPITAL_V1.sql in Supabase.":"Not saved. "+errMsg(e));
+    }
+  };
+  const doBank=safe(_doBank), doWithdraw=safe(_doWithdraw), doPartner=safe(_doPartner), doAllocatePetty=safe(_doAllocatePetty), doPettySpend=safe(_doPettySpend), doReconcile=safe(_doReconcile), doIncome=safe(_doIncome), doCapital=safe(_doCapital);
   const undo=async(r)=>{ if(!confirm(`Undo "${r.description||r.type}"? Opposite entries are added. Nothing is deleted.`)) return; setUndoing(r.id);
     try{ await sb.rpc("karu_money_undo",{p:{id:r.id,by:user.full_name}}); await refreshAll(); }
     catch(e){ alert(/Could not find the function|PGRST202/.test(e.message)?"Update needed: run KARU_MONEY_FIXES_V1.sql in Supabase.":"Not undone. "+errMsg(e)); }
@@ -193,7 +217,7 @@ export function LedgerTab({user,onMoney,bal,onChange}){
 
       {/* Sub-tabs */}
       <div style={{display:"flex",gap:6,marginBottom:14,overflowX:"auto",paddingBottom:2}}>
-        {[["overview","Move money"],["register","Register"],["statement","Financials"],["loans","Loans"],["petty","Petty cash"]].map(([id,l])=>(
+        {[["overview","Move money"],["register","Register"],["statement","Financials"],["capital","Capital"],["loans","Loans"],["petty","Petty cash"]].map(([id,l])=>(
           <button key={id} onClick={()=>setTab(id)} style={{padding:"8px 14px",borderRadius:100,border:`1px solid ${tab===id?"#F5C000":"#24365C"}`,background:tab===id?"rgba(245,192,0,0.1)":"transparent",color:tab===id?"#F5C000":"#C2CBD6",fontSize:14,fontWeight:tab===id?600:500,cursor:"pointer",whiteSpace:"nowrap",fontFamily:"'DM Sans',sans-serif"}}>{l}</button>
         ))}
       </div>
@@ -412,6 +436,69 @@ export function LedgerTab({user,onMoney,bal,onChange}){
         );
       })()}
 
+      {tab==="capital"&&(()=>{
+        if(capErr) return <div style={{fontSize:14,color:"#E85B5B",padding:"14px 0",lineHeight:1.5}}>{capErr}</div>;
+        if(!cap) return <div style={{fontSize:14,color:"#8899AA",padding:"14px 0"}}>Loading...</div>;
+        const partners=cap.partners||[];
+        const recorded=Number(cap.capital_total||0);
+        // What the business is actually sitting on, less the profit it has earned, is the capital
+        // still circulating in it. The gap against what is recorded is capital nobody is named for.
+        const derived=totalWorth-netProfitAll;
+        const gap=derived-recorded;
+        const unexplained=Object.entries(cap.unexplained||{});
+        const appeared=unexplained.filter(([,v])=>Number(v)<0);
+        const R=({label,sub,value,color,bold})=>(
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:10,padding:"7px 0",borderBottom:"1px solid #16233D"}}>
+            <div style={{minWidth:0}}><div style={{fontSize:14,fontWeight:bold?600:400,color:"#C2CBD6"}}>{label}</div>{sub&&<div style={{fontSize:12,color:"#8899AA",marginTop:1}}>{sub}</div>}</div>
+            <div style={{fontSize:14,fontWeight:bold?700:600,color:color||"#FFFFFF",whiteSpace:"nowrap"}}>{value}</div>
+          </div>);
+        return <div>
+          <div style={{fontSize:12,color:"#8899AA",textTransform:"uppercase",letterSpacing:0.6,marginBottom:6}}>Each partner</div>
+          {partners.length===0&&<div style={{fontSize:14,color:"#8899AA",padding:"8px 0"}}>Nothing recorded against any partner yet.</div>}
+          {partners.map(pt=>(
+            <div key={pt.key} style={{border:"1px solid #16233D",borderRadius:10,padding:"10px 12px",marginBottom:8}}>
+              <div style={{fontSize:15,fontWeight:600,color:"#F5C000",marginBottom:4}}>{String(pt.key).replace(/^./,c=>c.toUpperCase())}</div>
+              <R label="Capital put in" value={fmtK(Number(pt.capital_in))}/>
+              <R label="Lent to the business" value={fmtK(Number(pt.lent))}/>
+              <R label="Paid out of own pocket" value={fmtK(Number(pt.out_of_pocket))}/>
+              <R label="Repaid so far" value={fmtK(Number(pt.repaid))}/>
+              <R label="Owed to them now" value={fmtK(Number(pt.owed_now))} color="#E8A45B" bold/>
+              <R label="Drawn against share" value={fmtK(Number(pt.drawn))}/>
+            </div>
+          ))}
+
+          <div style={{fontSize:12,color:"#8899AA",textTransform:"uppercase",letterSpacing:0.6,margin:"14px 0 6px"}}>Is all the capital accounted for?</div>
+          <div style={{border:"1px solid #16233D",borderRadius:10,padding:"10px 12px",marginBottom:8}}>
+            <R label="Recorded as partner capital" value={fmtK(recorded)}/>
+            <R label="Capital in the business" sub="cash, bank, petty and stock, less profit earned" value={fmtK(derived)}/>
+            <R label={gap>0?"Not recorded against anyone":"Recorded above what is there"} value={fmtK(Math.abs(gap))} color={Math.abs(gap)<1?"#4CAF50":"#E85B5B"} bold/>
+          </div>
+
+          <div style={{fontSize:12,color:"#8899AA",textTransform:"uppercase",letterSpacing:0.6,margin:"14px 0 6px"}}>Money with no explanation</div>
+          {unexplained.length===0
+            ?<div style={{fontSize:14,color:"#4CAF50",padding:"8px 0"}}>Nothing unexplained. Every shilling has a reason against it.</div>
+            :<div style={{border:"1px solid #16233D",borderRadius:10,padding:"10px 12px",marginBottom:8}}>
+              {unexplained.map(([a,v])=>(
+                <R key={a} label={a==="opening_unexplained"?"Not recognised":"Reconciled: "+causeLabel(a.replace(/^adj_/,""))}
+                   sub={Number(v)<0?"money that appeared":"money that left"}
+                   value={fmtK(Math.abs(Number(v)))} color={Number(v)<0?"#E8A45B":"#8899AA"}/>
+              ))}
+            </div>}
+
+          {appeared.length>0&&!act&&<button className="act-row" onClick={()=>setAct("capital")}><span className="act-ic">🧾</span><span style={{flex:1,minWidth:0}}><span style={{display:"block",fontSize:16,fontWeight:600}}>Record some of it as capital</span></span><span className="chev"/></button>}
+          {act==="capital"&&<ActBox title="Record capital">
+            <div style={{fontSize:13,color:"#8899AA",marginBottom:8,lineHeight:1.45}}>This does not move any money. The cash is already in the books. It only records whose capital it was.</div>
+            <Whobar who={capWho} setWho={setCapWho}/>
+            <div className="chips" style={{marginBottom:8}}>
+              {appeared.map(([a,v])=><button key={a} className={`chip${capFrom===a?" on":""}`} onClick={()=>setCapFrom(a)}>{(a==="opening_unexplained"?"Not recognised":causeLabel(a.replace(/^adj_/,"")))+" "+fmtK(Math.abs(Number(v)))}</button>)}
+            </div>
+            <input required type="number" value={capAmt} onChange={e=>setCapAmt(e.target.value)} placeholder="Amount (KSh)" className="lg-in"/>
+            <input type="date" value={capDate} onChange={e=>setCapDate(e.target.value)} className="lg-in"/>
+            <input value={capNote} onChange={e=>setCapNote(e.target.value)} placeholder="What it was for (optional)" className="lg-in"/>
+            <Confirm on={doCapital} off={()=>{setAct(null);setCapAmt("");setCapNote("");setCapFrom("");}} saving={saving}/>
+          </ActBox>}
+        </div>;
+      })()}
       {tab==="loans"&&<LoansTab user={user} onChange={onChange}/>}
 
       {tab==="petty"&&(

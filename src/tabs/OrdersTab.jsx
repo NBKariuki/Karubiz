@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { CAT_OPTS, can, errMsg, fmtK, logAudit, recordMoney, sb, todayStr } from "../lib";
+import { CAT_OPTS, can, errMsg, fmtK, logAudit, logIntake, recordMoney, sb, todayStr } from "../lib";
 import { ProductSearch } from "../screens/ProductSearch";
 
 export function OrdersTab({user,onMoney}){
@@ -66,6 +66,7 @@ export function OrdersTab({user,onMoney}){
         orderNo=`KARU-ORD-${String(nextNo).padStart(3,"0")}`; }
       const firstSub={supplier:"",status:"pending",deposit_paid:0,items:[{name:"",category:"living",qty:1,est_cost:0}]};
       const [created]=await sb.post("karu_orders",{order_no:orderNo,date:todayStr(),suppliers:[firstSub],est_total:0,status:"pending",notes:"",created_by:user.full_name});
+      await logIntake({order_no:orderNo,event:"order_started",by:user.full_name});
       await load(created.id);
     }catch(e){alert("Could not start order: "+e.message);}
     setBusy(false);
@@ -118,10 +119,12 @@ export function OrdersTab({user,onMoney}){
         const back=target.deposit_from||"sacco";
         await recordMoney({account:back,amount:dep,type:"order_deposit_refund",ref:openOrder.order_no,description:`Deposit refunded (cancelled) · ${openOrder.order_no} · ${target.supplier}`,date:todayStr(),recorded_by:user.full_name});
         await logAudit({trip_no:null,record_id:openOrder.id,action:"order_cancel_refund",field_changed:`${openOrder.order_no} · ${target.supplier}`,old_value:String(dep),new_value:"0",reason:`Supplier cancelled, deposit returned to ${back}`,changed_by:user.full_name});
+        await logIntake({order_no:openOrder.order_no,supplier:target.supplier,event:"deposit_refunded",amount:dep,account:back,note:"supplier cancelled",by:user.full_name});
         if(onMoney) onMoney();
       }
       const clean=draft.map((s,i)=>({supplier:(s.supplier||"").trim(),status:i===si?status:(s.status||"pending"),deposit_paid:(i===si&&status==="cancelled")?0:Number(s.deposit_paid||0),deposit_from:s.deposit_from||null,items:s.items.filter(it=>(it.name||"").trim()).map(it=>({name:it.name,category:it.category,qty:Number(it.qty)||1,est_cost:Number(it.est_cost)||0}))}));
       await persist(clean);
+      await logIntake({order_no:openOrder.order_no,supplier:(draft[si].supplier||"").trim()||null,event:"supplier_"+status,by:user.full_name});
       if(status==="ordered") await rememberSupplier(draft[si].supplier);
       await load(openOrder.id);
     }catch(e){alert("Failed: "+e.message);}
@@ -140,6 +143,7 @@ export function OrdersTab({user,onMoney}){
       await persist(clean);
       await recordMoney({account:depFrom,amount:-a,type:"order_deposit",ref:openOrder.order_no,description:`Deposit · ${openOrder.order_no} · ${draft[depSi].supplier}`,date:todayStr(),recorded_by:user.full_name});
       await logAudit({trip_no:null,record_id:openOrder.id,action:"order_deposit",field_changed:`${openOrder.order_no} · ${draft[depSi].supplier}`,old_value:String(draft[depSi].deposit_paid||0),new_value:String(Number(draft[depSi].deposit_paid||0)+a),reason:`Deposit from ${depFrom}`,changed_by:user.full_name});
+      await logIntake({order_no:openOrder.order_no,supplier:(draft[depSi].supplier||"").trim()||null,event:"deposit_paid",amount:a,account:depFrom,by:user.full_name});
       if(onMoney) onMoney();
       setDepSi(null); setDepAmt(""); await load(openOrder.id);
     }catch(e){alert("Failed: "+e.message);}

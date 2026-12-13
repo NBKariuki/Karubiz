@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { CAT_OPTS, STAFF, can, catLabel, defStaff, errMsg, fmtK, logAudit, recordMoney, sb, todayStr, withinWindow } from "../lib";
+import { CAT_OPTS, STAFF, can, catLabel, defStaff, errMsg, fmtK, logAudit, logIntake, recordMoney, sb, todayStr, withinWindow } from "../lib";
 import { ProductSearch } from "../screens/ProductSearch";
 import { OrdersTab } from "../tabs/OrdersTab";
 
@@ -7,6 +7,8 @@ export function StockTab({user,onMoney}){
   const [section,setSection]=useState("stock"); // stock | orders | count
   const [priceDraft,setPriceDraft]=useState({}); const [priceSaving,setPriceSaving]=useState(false);
   const [stockView,setStockView]=useState("items"); const [stockQ,setStockQ]=useState(""); const [itemOpen,setItemOpen]=useState({}); const [noPriceOnly,setNoPriceOnly]=useState(false);
+  const [purch,setPurch]=useState(null); const [purchErr,setPurchErr]=useState("");
+  const [openPurch,setOpenPurch]=useState(null); const [timelines,setTimelines]=useState({});
   const [takeCounts,setTakeCounts]=useState({}); const [takeReasons,setTakeReasons]=useState({}); const [takeNotes,setTakeNotes]=useState(""); const [takeSaving,setTakeSaving]=useState(false); const [takeStaff,setTakeStaff]=useState(defStaff(user));
   const [trips,setTrips]=useState([]); const [stock,setStock]=useState([]); const [audit,setAudit]=useState([]);
   const [loading,setLoading]=useState(true); const [view,setView]=useState("list");
@@ -104,7 +106,7 @@ export function StockTab({user,onMoney}){
     if(noP){alert(`Set a selling price for ${noP.name}.`);return;}
     setSaving(true);
     try{
-      const added=await sb.post("karu_stock",vi.map(i=>({trip_id:t.id,trip_no:t.trip_no,name:i.name,category:i.category,qty_in:Number(i.qty_in),qty_sold:0,unit_cost:Number(i.unit_cost),selling_price:Number(i.selling_price||0),date_in:t.date})));
+      const added=await sb.post("karu_stock",vi.map(i=>({trip_id:t.id,trip_no:t.trip_no,order_no:t.order_no||null,name:i.name,category:i.category,qty_in:Number(i.qty_in),qty_sold:0,unit_cost:Number(i.unit_cost),selling_price:Number(i.selling_price||0),date_in:t.date})));
       const addedCost=vi.reduce((s,i)=>s+(Number(i.qty_in)*Number(i.unit_cost)),0);
       await sb.patch("karu_trips",t.id,{total_cost:Number(t.total_cost)+addedCost});
       const pf=t.paid_from||"sacco"; const ashort=lockStaff.split(" ")[0];
@@ -112,6 +114,7 @@ export function StockTab({user,onMoney}){
       if(pf==="personal") await recordMoney({account:"owed_"+ashort.toLowerCase(),amount:addedCost,type:"trip_personal",partner:lockStaff,ref:t.trip_no,description:`${t.trip_no} extra items (paid by ${ashort})`,date:t.date,recorded_by:lockStaff});
       else await recordMoney({account:pf,amount:-addedCost,type:"trip",ref:t.trip_no,description:`${t.trip_no} extra items`,date:t.date,recorded_by:lockStaff});
       }catch(e2){ try{ for(const r of (added||[])) await sb.del("karu_stock",r.id); await sb.patch("karu_trips",t.id,{total_cost:Number(t.total_cost)}); }catch{ throw new Error("Items were added but the money was NOT recorded. Check this trip and the Ledger."); } throw e2; }
+      await logIntake({order_no:t.order_no||null,trip_no:t.trip_no,event:"items_added",amount:addedCost,account:pf,qty:vi.length,note:`${vi.length} item${vi.length===1?"":"s"} added after the trip was saved`,by:lockStaff});
       if(onMoney) onMoney();
       await logAudit({trip_no:t.trip_no,record_id:t.id,action:"add_items",reason:`Added ${vi.length} item(s) to trip`,changed_by:lockStaff});
       setAddingToTrip(null);
@@ -281,8 +284,9 @@ export function StockTab({user,onMoney}){
       let alreadyPaid=0;
       if(importingOrder){ alreadyPaid=(importingOrder.suppliers||[]).filter(s=>s.status!=="cancelled").reduce((t,s)=>t+Number(s.deposit_paid||0),0); }
       const cashToDeduct=Math.max(0,totalCost-alreadyPaid);
-      const [newTrip]=await sb.post("karu_trips",{trip_no:tripNo,date:trip.date,notes:trip.notes,total_cost:totalCost,created_by:trip.created_by,status:"open",paid_from:trip.paid_from});
-      const rowsIn=await sb.post("karu_stock",vi.map(i=>({trip_id:newTrip.id,trip_no:tripNo,name:i.name,category:i.category,qty_in:Number(i.qty_in),qty_sold:0,unit_cost:Number(i.unit_cost),selling_price:Number(i.selling_price||0),date_in:trip.date})));
+      const fromOrder=importingOrder?importingOrder.order_no:null;
+      const [newTrip]=await sb.post("karu_trips",{trip_no:tripNo,date:trip.date,notes:trip.notes,total_cost:totalCost,created_by:trip.created_by,status:"open",paid_from:trip.paid_from,order_no:fromOrder});
+      const rowsIn=await sb.post("karu_stock",vi.map(i=>({trip_id:newTrip.id,trip_no:tripNo,order_no:fromOrder,name:i.name,category:i.category,qty_in:Number(i.qty_in),qty_sold:0,unit_cost:Number(i.unit_cost),selling_price:Number(i.selling_price||0),date_in:trip.date})));
       const tshort=trip.created_by.split(" ")[0];
       try{
       if(trip.paid_from==="personal"){
@@ -294,6 +298,8 @@ export function StockTab({user,onMoney}){
       if(alreadyPaid>0) await logAudit({trip_no:tripNo,record_id:newTrip.id,action:"deposit_netted",field_changed:tripNo,old_value:String(totalCost),new_value:String(cashToDeduct),reason:`${fmtK(alreadyPaid)} deposit already paid on ${importingOrder?.order_no}, only balance deducted`,changed_by:trip.created_by});
       if(onMoney) onMoney();
       await logAudit({trip_no:tripNo,record_id:newTrip.id,action:"create",reason:"New sourcing trip",changed_by:trip.created_by});
+      await logIntake({order_no:fromOrder,trip_no:tripNo,event:fromOrder?"order_imported_as_trip":"trip_created",amount:totalCost,account:trip.paid_from,qty:vi.length,
+        note:fromOrder?`${vi.length} item${vi.length===1?"":"s"} received${alreadyPaid>0?`, ${fmtK(alreadyPaid)} already paid as deposit`:""}`:(trip.notes||null),by:trip.created_by});
       if(importingOrder){ await sb.patch("karu_orders",importingOrder.id,{received_trip_no:tripNo,status:"received",updated_at:new Date().toISOString()}); setImportingOrder(null); }
       await loadAll();
       setView("list");
@@ -342,6 +348,84 @@ export function StockTab({user,onMoney}){
       <button className="btn-y" onClick={saveEdit} disabled={saving} style={{width:"100%",padding:14}}>{saving?"Saving...":"Save Changes"}</button>
     </div>
   );
+
+  // ── Purchases: one list whichever door the stock came through ──
+  const EVENT_LABEL={order_started:"Order started",supplier_ordered:"Ordered",supplier_received:"Received",
+    supplier_cancelled:"Cancelled",supplier_pending:"Back to pending",deposit_paid:"Deposit paid",
+    deposit_refunded:"Deposit refunded",trip_created:"Trip recorded",order_imported_as_trip:"Received as a trip",
+    items_added:"Items added"};
+  const STAGE_COLOR={planned:"#8899AA",ordered:"#E8A45B","part received":"#E8A45B",
+    "received, not imported":"#F5C000",received:"#4CAF50",cancelled:"#8899AA"};
+  const loadPurchases=async()=>{
+    try{ setPurch(await sb.get("karu_v_purchases","select=*&order=started.desc")); setPurchErr(""); }
+    catch(e){ setPurch([]); setPurchErr(/does not exist|42P01|PGRST/.test(e.message)?"Run KARU_INTAKE_V1.sql in Supabase, then refresh.":errMsg(e)); }
+  };
+  const openTimeline=async(no)=>{
+    if(openPurch===no){ setOpenPurch(null); return; }
+    setOpenPurch(no);
+    if(!timelines[no]){
+      try{ const t=await sb.rpc("karu_purchase_timeline",{p_no:no}); setTimelines(m=>({...m,[no]:t||[]})); }
+      catch(e){ setTimelines(m=>({...m,[no]:[]})); console.error(e); }
+    }
+  };
+  useEffect(()=>{ if(stockView==="purchases") loadPurchases(); },[stockView]);
+
+  const renderPurchases=()=>{
+    if(purchErr) return <div style={{fontSize:14,color:"#E85B5B",padding:"14px 0",lineHeight:1.5}}>{purchErr}</div>;
+    if(!purch) return <div style={{textAlign:"center",padding:"2rem",color:"#8A97A8"}}>Loading...</div>;
+    if(!purch.length) return <div style={{textAlign:"center",padding:"2rem",color:"#8A97A8"}}>No purchases yet.</div>;
+    return <div>
+      {purch.map(p=>{
+        const no=p.purchase_no, isOpen=openPurch===no, ev=timelines[no];
+        const cost=p.actual_cost!=null?Number(p.actual_cost):Number(p.ordered_cost||0);
+        const vr=p.cost_variance==null?null:Number(p.cost_variance);
+        return <div key={no} className={`tbl-row${isOpen?" open":""}`}>
+          <div className="tbl-r" onClick={()=>openTimeline(no)} style={{gridTemplateColumns:"minmax(0,1fr) 92px 78px"}}>
+            <div style={{display:"flex",alignItems:"center",gap:10,minWidth:0}}>
+              <span className="chev"/>
+              <div style={{minWidth:0}}>
+                <div style={{fontSize:15,fontWeight:600,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{no}</div>
+                <div style={{fontSize:12,color:"#8899AA",marginTop:1}}>
+                  {String(p.started||"").slice(0,10)}
+                  {p.order_no&&p.trip_no?` · ${p.trip_no}`:""}
+                  {Number(p.suppliers)>0?` · ${p.suppliers} supplier${Number(p.suppliers)===1?"":"s"}`:""}
+                </div>
+              </div>
+            </div>
+            <div style={{textAlign:"right",fontSize:14,fontWeight:600,whiteSpace:"nowrap"}}>{fmtK(cost)}</div>
+            <div style={{textAlign:"right",fontSize:11.5,fontWeight:600,color:STAGE_COLOR[p.stage]||"#8899AA",lineHeight:1.2}}>{p.stage}</div>
+          </div>
+          {isOpen&&<div style={{padding:"4px 12px 12px"}}>
+            {vr!=null&&vr!==0&&<div style={{fontSize:13,color:vr>0?"#E85B5B":"#4CAF50",marginBottom:8}}>
+              Cost {vr>0?"over":"under"} the order by {fmtK(Math.abs(vr))} (ordered {fmtK(Number(p.ordered_cost))}, paid {fmtK(Number(p.actual_cost))})
+            </div>}
+            {Number(p.deposits_paid)>0&&<div style={{fontSize:13,color:"#8899AA",marginBottom:8}}>Deposits paid: {fmtK(Number(p.deposits_paid))}</div>}
+            {!ev?<div style={{fontSize:13,color:"#8899AA"}}>Loading...</div>
+              :!ev.length?<div style={{fontSize:13,color:"#8899AA"}}>Nothing recorded for this one.</div>
+              :<div>
+                {ev.map((e,i)=>(
+                  <div key={i} style={{display:"flex",gap:10,padding:"6px 0",borderBottom:i<ev.length-1?"1px solid #16233D":"none"}}>
+                    <div style={{fontSize:12,color:"#8899AA",width:74,flexShrink:0}}>{String(e.at||"").slice(0,10)}</div>
+                    <div style={{minWidth:0,flex:1}}>
+                      <div style={{fontSize:13.5,color:"#C2CBD6"}}>
+                        {EVENT_LABEL[e.event]||e.event}
+                        {e.supplier?` · ${e.supplier}`:""}
+                        {e.amount!=null?` · ${fmtK(Number(e.amount))}`:""}
+                        {e.account?` (${e.account})`:""}
+                      </div>
+                      {e.note&&<div style={{fontSize:12,color:"#8899AA",marginTop:1}}>{e.note}</div>}
+                      <div style={{fontSize:11,color:"#6B7A8D",marginTop:1}}>
+                        {e.by||"unknown"}{e.reconstructed?" · date worked out afterwards, not recorded at the time":""}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>}
+          </div>}
+        </div>;
+      })}
+    </div>;
+  };
 
   if(view==="new") return (
     <div className="subscreen">
@@ -459,10 +543,10 @@ export function StockTab({user,onMoney}){
         <div className="stat"><div className="stat-n" style={{color:"#4CAF50"}}>{totalU}</div><div className="stat-l">Units available</div></div>
       </div>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginBottom:14}}>
-        <div className="seg"><button className={stockView==="items"?"on":""} onClick={()=>setStockView("items")}>Items</button><button className={stockView==="trips"?"on":""} onClick={()=>setStockView("trips")}>Trips</button></div>
+        <div className="seg"><button className={stockView==="items"?"on":""} onClick={()=>setStockView("items")}>Items</button><button className={stockView==="trips"?"on":""} onClick={()=>setStockView("trips")}>Trips</button><button className={stockView==="purchases"?"on":""} onClick={()=>setStockView("purchases")}>Purchases</button></div>
         <button className="btn-y" onClick={()=>setView("new")} style={{fontSize:15,padding:"9px 16px"}}>+ New Trip</button>
       </div>
-      {stockView==="items"?renderItems():(<>
+      {stockView==="purchases"?renderPurchases():stockView==="items"?renderItems():(<>
       {loading?<div style={{textAlign:"center",padding:"2rem",color:"#8A97A8"}}>Loading...</div>:trips.length===0?<div style={{textAlign:"center",padding:"2rem",color:"#8A97A8"}}>No trips yet.</div>:(()=>{
         const renderTrip=(t)=>{
         const isOpen=expanded[t.id];

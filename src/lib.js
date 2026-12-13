@@ -133,6 +133,9 @@ export const sb = {
   del: async (t,id) => { const r=await call(`${SB_URL}/rest/v1/${t}?id=eq.${id}`,{method:"DELETE"}); if(!r.ok) throw new Error("Delete failed"); },
 };
 export const logAudit = async d => { try { await sb.postQuiet("karu_audit",d); } catch(e){ console.error(e); } };
+// One line on the purchase timeline. Never throws: a missing timeline entry must not stop a trip
+// or an order being saved.
+export const logIntake = async p => { try { await sb.rpc("karu_log_intake",{p}); } catch(e){ console.error("intake:",e); } };
 // Throws when the entry is not saved, so a failed money entry is never silent.
 export const recordMoney = async rows => { await sb.postQuiet("karu_money", Array.isArray(rows)?rows:[rows]); };
 // Every entry in the ledger has a counterpart row on a classification account so the books
