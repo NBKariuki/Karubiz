@@ -9,7 +9,7 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
   const [priceDraft,setPriceDraft]=useState({}); const [priceSaving,setPriceSaving]=useState(false);
   const [stockView,setStockView]=useState("items"); const [stockQ,setStockQ]=useState(""); const [itemOpen,setItemOpen]=useState({}); const [noPriceOnly,setNoPriceOnly]=useState(false);
   const [purch,setPurch]=useState(null); const [purchErr,setPurchErr]=useState("");
-  const [openPurch,setOpenPurch]=useState(null); const [timelines,setTimelines]=useState({});
+  const [openPurch,setOpenPurch]=useState(null); const [logOpen,setLogOpen]=useState({}); const [timelines,setTimelines]=useState({});
   const [takeCounts,setTakeCounts]=useState({}); const [takeReasons,setTakeReasons]=useState({}); const [takeNotes,setTakeNotes]=useState(""); const [takeSaving,setTakeSaving]=useState(false); const [takeStaff,setTakeStaff]=useState(defStaff(user));
   const [trips,setTrips]=useState([]); const [stock,setStock]=useState([]);
   const [loading,setLoading]=useState(true); const [editItem,setEditItem]=useState(null);
@@ -282,9 +282,9 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
     try{ setPurch(await sb.get("karu_v_purchases","select=*&order=started.desc")); setPurchErr(""); }
     catch(e){ setPurch([]); setPurchErr(/does not exist|42P01|PGRST/.test(e.message)?"Run KARU_INTAKE_V1.sql in Supabase, then refresh.":errMsg(e)); }
   };
+  // Fetches the log and nothing else. It used to toggle the row open as well, which meant
+  // pressing the i on an already open purchase shut it instead of showing anything.
   const openTimeline=async(no)=>{
-    if(openPurch===no){ setOpenPurch(null); return; }
-    setOpenPurch(no);
     if(!timelines[no]){
       try{ const t=await sb.rpc("karu_purchase_timeline",{p_no:no}); setTimelines(m=>({...m,[no]:t||[]})); }
       catch(e){ setTimelines(m=>({...m,[no]:[]})); console.error(e); }
@@ -294,33 +294,7 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
 
   // One trip, with everything you can do to it: price the items, adjust, edit, add forgotten
   // items, lock. It used to be a view of its own. It now sits inside the purchase it belongs to.
-  // ── A purchase's trip ───────────────────────────────────────────────────────────────────
-  // Two things only. Pricing lives in Items, where every batch of a product is together and
-  // you can price them in one go, and it is offered at the moment of receiving as well.
-  // Adjust lives there too. This was a second copy of both, three tables deep.
-  const tripLine=(t)=>{
-    const locked=t.status==="locked", tItems=stockForTrip(t.trip_no);
-    const unpriced=tItems.filter(x=>!(Number(x.selling_price)>0)).length;
-    return (
-      <div key={t.id} style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",
-          padding:"9px 0",borderTop:"1px solid #16233D"}}>
-        <div style={{minWidth:0,flex:1}}>
-          <div style={{fontSize:14,fontWeight:600,color:"#F5C000"}}>{t.trip_no}</div>
-          <div style={{fontSize:12,color:"#8A97A8"}}>
-            {t.date} · {tItems.length} item{tItems.length===1?"":"s"} · {fmtK(Number(t.total_cost||0))}
-            {locked?` · locked by ${(t.locked_by||"").split(" ")[0]}`:unpriced?` · ${unpriced} without a price`:""}
-          </div>
-        </div>
-        {!locked&&can(user,"stock")&&
-          <button className="btn-g" onClick={()=>lockTrip(t)} disabled={saving}
-            style={{fontSize:13,padding:"6px 12px"}}>{saving?"...":"Lock the purchase"}</button>}
-        {!locked&&t.order_no&&can(user,"stock")&&
-          <button className="btn-g" onClick={()=>sendBack(t)} disabled={saving}
-            style={{fontSize:13,padding:"6px 12px",borderColor:"rgba(232,91,91,0.3)",color:"#E85B5B"}}>Reverse the purchase</button>}
-      </div>);
-  };
 
-  const tripTable=arr=><div>{arr.map(tripLine)}</div>;
   // ── Purchases ───────────────────────────────────────────────────────────────────────────
   // The one list of how stock got here: the order, what was paid, the trip it arrived as, and
   // everything you can still do to that trip. Rolled up the same way as Orders.
@@ -331,36 +305,99 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
     {key:"stage",label:"Stage",fmt:r=>r.group?"":r.stage,color:r=>STAGE_COLOR[r.stage]||"#8899AA"},
   ];
   const tripsForPurchase=p=>trips.filter(t=>(p.order_no&&t.order_no===p.order_no)||(!p.order_no&&t.trip_no===p.purchase_no));
+  // What a purchase is made of. The trip number is already on the row above, so it is only
+  // repeated here when a purchase arrived as more than one trip and they need telling apart.
+  const itemStatus=s=>{
+    const sold=Number(s.qty_sold||0), adj=Number(s.qty_adjusted||0), inn=Number(s.qty_in||0);
+    if(!(Number(s.selling_price)>0)) return {t:"No price",c:"#E8A45B"};
+    if(sold>=inn-adj&&inn>0)        return {t:"Sold",c:"#8A97A8"};
+    if(sold>0)                      return {t:`${inn-adj-sold} left`,c:"#4CAF50"};
+    if(adj>0)                       return {t:`${adj} written off`,c:"#E85B5B"};
+    return {t:"In stock",c:"#4CAF50"};
+  };
+  const itemTable=rows=>(
+    <table style={{width:"100%",borderCollapse:"collapse",fontSize:13.5,marginBottom:4}}>
+      <thead><tr>{["Item","Qty","@","Total","Status"].map((h,i)=>(
+        <th key={h} style={{textAlign:i?"right":"left",padding:"3px 4px 6px",color:"#AEB9C7",
+          fontWeight:600,borderBottom:"1px solid #1A2A4A",whiteSpace:"nowrap"}}>{h}</th>))}</tr></thead>
+      <tbody>{rows.map(s=>{ const st=itemStatus(s); return (
+        <tr key={s.id} style={{borderBottom:"1px solid #0F1A3A"}}>
+          <td style={{padding:"6px 4px",color:"#E8E2D4",minWidth:0}}>{s.name}</td>
+          <td style={{padding:"6px 4px",textAlign:"right",color:"#C2CBD6",whiteSpace:"nowrap"}}>{Number(s.qty_in)}</td>
+          <td style={{padding:"6px 4px",textAlign:"right",color:"#8A97A8",whiteSpace:"nowrap"}}>{Number(s.unit_cost).toLocaleString()}</td>
+          <td style={{padding:"6px 4px",textAlign:"right",color:"#E8A45B",fontWeight:600,whiteSpace:"nowrap"}}>{(Number(s.qty_in)*Number(s.unit_cost)).toLocaleString()}</td>
+          <td style={{padding:"6px 4px",textAlign:"right",color:st.c,whiteSpace:"nowrap"}}>{st.t}</td>
+        </tr>); })}
+      </tbody>
+    </table>);
+
   const purchDetail=p=>{
     const ev=timelines[p.purchase_no], vr=p.cost_variance==null?null:Number(p.cost_variance);
-    const mine=tripsForPurchase(p);
+    const mine=tripsForPurchase(p), many=mine.length>1, showLog=!!logOpen[p.purchase_no];
     return (
       <div style={{padding:"4px 0 6px"}}>
         {vr!=null&&vr!==0&&<div style={{fontSize:13,color:vr>0?"#E85B5B":"#4CAF50",marginBottom:8}}>
           Cost {vr>0?"over":"under"} the order by {fmtK(Math.abs(vr))} (ordered {fmtK(Number(p.ordered_cost))}, paid {fmtK(Number(p.actual_cost))})
         </div>}
         {Number(p.deposits_paid)>0&&<div style={{fontSize:13,color:"#8899AA",marginBottom:8}}>Deposits paid: {fmtK(Number(p.deposits_paid))}</div>}
-        {mine.length>0&&<div style={{marginBottom:10}}>{tripTable(mine)}</div>}
-        <div style={{fontSize:12,color:"#8A97A8",textTransform:"uppercase",letterSpacing:"0.05em",margin:"10px 0 4px"}}>What happened</div>
-        {!ev?<div style={{fontSize:13,color:"#8899AA"}}>Loading...</div>
-          :!ev.length?<div style={{fontSize:13,color:"#8899AA"}}>Nothing recorded for this one.</div>
-          :<div>{ev.map((e,i)=>(
-            <div key={i} style={{display:"flex",gap:10,padding:"6px 0",borderBottom:i<ev.length-1?"1px solid #16233D":"none"}}>
-              <div style={{fontSize:12,color:"#8899AA",width:74,flexShrink:0}}>{String(e.at||"").slice(0,10)}</div>
-              <div style={{minWidth:0,flex:1}}>
-                <div style={{fontSize:13.5,color:"#C2CBD6"}}>
-                  {EVENT_LABEL[e.event]||e.event}
-                  {e.supplier?` · ${e.supplier}`:""}
-                  {e.amount!=null?` · ${fmtK(Number(e.amount))}`:""}
-                  {e.account?` (${e.account})`:""}
-                </div>
-                {e.note&&<div style={{fontSize:12,color:"#8899AA",marginTop:1}}>{e.note}</div>}
-                <div style={{fontSize:11,color:"#6B7A8D",marginTop:1}}>
-                  {e.by||"unknown"}{e.reconstructed?" · date worked out afterwards, not recorded at the time":""}
-                </div>
+
+        {mine.map(t=>{
+          const rows=stockForTrip(t.trip_no), locked=t.status==="locked";
+          const unpriced=rows.filter(x=>!(Number(x.selling_price)>0)).length;
+          return (
+            <div key={t.id} style={{marginBottom:10}}>
+              {many&&<div style={{fontSize:13,fontWeight:600,color:"#F5C000",marginBottom:4}}>{t.trip_no} · {t.date}</div>}
+              {rows.length?itemTable(rows):<div style={{fontSize:13,color:"#8899AA",padding:"4px 0"}}>Nothing in stock against this one.</div>}
+              <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginTop:7}}>
+                {locked
+                  ?<span style={{fontSize:12.5,color:"#4CAF50"}}>Locked by {(t.locked_by||"").split(" ")[0]}</span>
+                  :<>
+                    {can(user,"stock")&&<button className="btn-g" onClick={()=>lockTrip(t)} disabled={saving}
+                      style={{fontSize:13,padding:"6px 12px"}}>{saving?"...":"Lock the purchase"}</button>}
+                    {t.order_no&&can(user,"stock")&&<button className="btn-g" onClick={()=>sendBack(t)} disabled={saving}
+                      style={{fontSize:13,padding:"6px 12px",borderColor:"rgba(232,91,91,0.3)",color:"#E85B5B"}}>Reverse the purchase</button>}
+                    {unpriced>0&&<span style={{fontSize:12.5,color:"#E8A45B"}}>{unpriced} without a price</span>}
+                  </>}
+                <button onClick={()=>{setLogOpen(x=>({...x,[p.purchase_no]:!x[p.purchase_no]}));openTimeline(p.purchase_no);}}
+                  title="What happened" aria-label="What happened"
+                  style={{marginLeft:"auto",width:28,height:28,flexShrink:0,borderRadius:"50%",cursor:"pointer",
+                    border:`1px solid ${showLog?"#F5C000":"#1A2A4A"}`,background:showLog?"rgba(245,192,0,0.12)":"transparent",
+                    color:showLog?"#F5C000":"#8899AA",fontSize:14,fontStyle:"italic",fontWeight:700,
+                    lineHeight:1,fontFamily:"Georgia,serif"}}>i</button>
               </div>
-            </div>))}
-          </div>}
+            </div>);
+        })}
+        {!mine.length&&<div style={{fontSize:13,color:"#8899AA",marginBottom:8}}>
+          Not received yet, so there is nothing in stock against it.
+          <button onClick={()=>{setLogOpen(x=>({...x,[p.purchase_no]:!x[p.purchase_no]}));openTimeline(p.purchase_no);}}
+            style={{marginLeft:8,width:28,height:28,borderRadius:"50%",cursor:"pointer",verticalAlign:"middle",
+              border:`1px solid ${showLog?"#F5C000":"#1A2A4A"}`,background:showLog?"rgba(245,192,0,0.12)":"transparent",
+              color:showLog?"#F5C000":"#8899AA",fontSize:14,fontStyle:"italic",fontWeight:700,lineHeight:1,
+              fontFamily:"Georgia,serif"}} title="What happened" aria-label="What happened">i</button>
+        </div>}
+
+        {showLog&&<div style={{borderTop:"1px solid #16233D",marginTop:4,paddingTop:8}}>
+          <div style={{fontSize:12,color:"#8A97A8",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:4}}>What happened</div>
+          {!ev?<div style={{fontSize:13,color:"#8899AA"}}>Loading...</div>
+            :!ev.length?<div style={{fontSize:13,color:"#8899AA"}}>Nothing recorded for this one.</div>
+            :<div>{ev.map((e,i)=>(
+              <div key={i} style={{display:"flex",gap:10,padding:"6px 0",borderBottom:i<ev.length-1?"1px solid #16233D":"none"}}>
+                <div style={{fontSize:12,color:"#8899AA",width:74,flexShrink:0}}>{String(e.at||"").slice(0,10)}</div>
+                <div style={{minWidth:0,flex:1}}>
+                  <div style={{fontSize:13.5,color:"#C2CBD6"}}>
+                    {EVENT_LABEL[e.event]||e.event}
+                    {e.supplier?` · ${e.supplier}`:""}
+                    {e.amount!=null?` · ${fmtK(Number(e.amount))}`:""}
+                    {e.account?` (${e.account})`:""}
+                  </div>
+                  {e.note&&<div style={{fontSize:12,color:"#8899AA",marginTop:1}}>{e.note}</div>}
+                  <div style={{fontSize:11,color:"#6B7A8D",marginTop:1}}>
+                    {e.by||"unknown"}{e.reconstructed?" · date worked out afterwards, not recorded at the time":""}
+                  </div>
+                </div>
+              </div>))}
+            </div>}
+        </div>}
       </div>
     );
   };
@@ -376,7 +413,7 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
       .sort((a,b)=>String(b.started||"").localeCompare(String(a.started||"")));
     return <DataTable cols={purchCols}
       rows={purchGroupRows(rollUpByMonth(rows,todayStr(),{dateOf:r=>r.started,sumKeys:["suppliers","cost"],noun:"purchase"}))}
-      onTap={r=>{ setOpenPurch(openPurch===r.key?null:r.key); if(!r.group) openTimeline(r.purchase_no); }}
+      onTap={r=>setOpenPurch(openPurch===r.key?null:r.key)}
       openKey={openPurch} empty="No purchases yet."/>;
   };
 

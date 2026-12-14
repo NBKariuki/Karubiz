@@ -37,7 +37,8 @@ export function DataTable({cols,rows,onTap,openKey,minWidth=360,empty="Nothing h
           return (
             <Fragment key={r.key}>
               <tr onClick={onTap?()=>onTap(r):undefined}
-                  style={{borderBottom:isOpen?"none":"1px solid #0F1A3A",cursor:onTap?"pointer":"default"}}>
+                  style={{borderBottom:isOpen?"none":"1px solid #0F1A3A",cursor:onTap?"pointer":"default",
+                    background:isOpen?"rgba(245,192,0,0.07)":"transparent"}}>
                 {cols.map((c,ci)=>(
                   <td key={c.key} style={{textAlign:c.align||"right",padding:"7px 4px",whiteSpace:"nowrap",
                       color:(typeof c.color==="function"?c.color(r):c.color)||"#E8E2D4",
@@ -48,8 +49,8 @@ export function DataTable({cols,rows,onTap,openKey,minWidth=360,empty="Nothing h
                 ))}
               </tr>
               {isOpen&&(
-                <tr style={{borderBottom:"1px solid #0F1A3A"}}>
-                  <td colSpan={cols.length} style={{padding:"0 4px 10px"}}>{r.detail}</td>
+                <tr style={{borderBottom:"2px solid rgba(245,192,0,0.35)",background:"rgba(245,192,0,0.07)"}}>
+                  <td colSpan={cols.length} style={{padding:"0 8px 12px"}}>{r.detail}</td>
                 </tr>
               )}
             </Fragment>
