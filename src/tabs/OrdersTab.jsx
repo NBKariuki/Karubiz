@@ -165,13 +165,23 @@ export function OrdersTab({user,onMoney,initialFilter}){
     catch(e){alert("Could not undo: "+errMsg(e));}
     setBusy(false);
   };
+  // Receiving hands straight over to pricing. The goods are in front of you and the cost is on
+  // the screen, which is the one moment you can actually price them.
+  const [price,setPrice]=useState(null);   // {trip_no, supplier, rows:[{id,name,qty_in,unit_cost,sell}]}
   const rowReceive=async(o,si)=>{
     const sub=o.suppliers[si];
     setBusy(true);
     try{
       const r=await sb.rpc("karu_receive_supplier",{p:{order_no:o.order_no,supplier_index:si,date:todayStr(),by:user.full_name}});
       await load();
-      if(r) alert(`${r.items} item${Number(r.items)===1?"":"s"} from ${sub.supplier} are now in stock as ${r.trip_no}. No money moved. Set selling prices in Stock, then lock it.`);
+      if(r&&r.trip_no){
+        let rows=[];
+        try{ rows=await sb.get("karu_stock",`select=id,name,qty_in,unit_cost,selling_price&trip_no=eq.${encodeURIComponent(r.trip_no)}&order=created_at.asc`); }
+        catch{ /* priced under Items instead */ }
+        if(rows.length) setPrice({trip_no:r.trip_no,supplier:sub.supplier,
+          rows:rows.map(x=>({...x,sell:Number(x.selling_price)>0?String(x.selling_price):""}))});
+        else alert(`${r.items} item${Number(r.items)===1?"":"s"} from ${sub.supplier} are now in stock as ${r.trip_no}. No money moved.`);
+      }
     }catch(e){
       alert(/PGRST202|Could not find the function/.test(e.message)
         ?"Update needed: run KARU_RECEIVE_V1.sql in Supabase."
@@ -179,6 +189,19 @@ export function OrdersTab({user,onMoney,initialFilter}){
     }
     setBusy(false);
   };
+  const savePrices=async()=>{
+    const todo=price.rows.filter(r=>Number(r.sell)>0&&Number(r.sell)!==Number(r.selling_price));
+    if(!todo.length){ setPrice(null); return; }
+    const bad=todo.find(r=>Number(r.sell)<Number(r.unit_cost));
+    if(bad&&!window.confirm(`${bad.name} would sell for less than it cost (${fmtK(Number(bad.sell))} against ${fmtK(Number(bad.unit_cost))}). Save anyway?`)) return;
+    setBusy(true);
+    try{
+      for(const r of todo) await sb.patch("karu_stock",r.id,{selling_price:Number(r.sell)});
+      setPrice(null);
+    }catch(e){ alert("Could not save the prices: "+errMsg(e)); }
+    setBusy(false);
+  };
+
   const rowMark=async(o,si,status)=>{
     const sub=o.suppliers[si]; const dep=Number(sub.deposit_paid||0);
     if(status==="cancelled"&&!confirm(`Cancel ${sub.supplier||"this supplier"}?${dep>0?` The ${fmtK(dep)} deposit goes back to ${sub.deposit_from||"sacco"}.`:""}`)) return;
@@ -387,6 +410,35 @@ export function OrdersTab({user,onMoney,initialFilter}){
 
   return (
     <div>
+      {price&&(
+        <div style={{position:"fixed",inset:0,background:"rgba(2,6,15,0.82)",zIndex:60,display:"flex",
+            alignItems:"flex-end",justifyContent:"center"}} onClick={e=>{if(e.target===e.currentTarget)setPrice(null);}}>
+          <div style={{background:"#050A1F",border:"1px solid #16233D",borderRadius:"14px 14px 0 0",
+              width:"100%",maxWidth:520,maxHeight:"88vh",overflowY:"auto",padding:16}}>
+            <div className="layer-hd"><span>What are these selling for?</span>
+              <button className="x-close" aria-label="Close" onClick={()=>setPrice(null)}>&times;</button></div>
+            <div style={{fontSize:13,color:"#8A97A8",marginBottom:12,lineHeight:1.45}}>
+              {price.supplier} · in stock as {price.trip_no}. Set what you will sell each one for.
+              You can leave any of them and price it later under Items.
+            </div>
+            {price.rows.map((r,i)=>(
+              <div key={r.id} style={{display:"flex",alignItems:"center",gap:10,padding:"9px 0",
+                  borderTop:i?"1px solid #16233D":"none"}}>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontSize:14,color:"#E8E2D4",fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{r.name}</div>
+                  <div style={{fontSize:12,color:"#8A97A8"}}>{r.qty_in} at {fmtK(Number(r.unit_cost))} each</div>
+                </div>
+                <input type="number" inputMode="numeric" value={r.sell} placeholder="Price"
+                  onChange={e=>{const v=e.target.value;setPrice(p=>({...p,rows:p.rows.map(x=>x.id===r.id?{...x,sell:v}:x)}));}}
+                  style={{width:104,flexShrink:0,background:"#0B142C",border:"1px solid #1A2A4A",borderRadius:7,
+                    color:"#E8E2D4",padding:"9px 10px",fontSize:15,fontFamily:"'DM Sans',sans-serif"}}/>
+              </div>))}
+            <div style={{display:"flex",gap:8,marginTop:14}}>
+              <button className="btn-y" onClick={savePrices} disabled={busy} style={{flex:1,fontSize:15}}>{busy?"Saving...":"Save prices"}</button>
+              <button className="btn-g" onClick={()=>setPrice(null)} style={{fontSize:15}}>Later</button>
+            </div>
+          </div>
+        </div>)}
       <div className="subbar">
         <div className="chips">
           {[["open","Open"],["unpaid","Unpaid"],["draft","Drafts"],["received","Received"],["all","All"]].map(([id,l])=>(

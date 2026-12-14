@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
-import { CAT_OPTS, STAFF, can, catLabel, defStaff, errMsg, fmtK, logAudit, logIntake, recordMoney, sb, todayStr, withinWindow } from "../lib";
-import { ProductSearch } from "../screens/ProductSearch";
+import { CAT_OPTS, STAFF, can, catLabel, defStaff, errMsg, fmtK, logAudit, sb, todayStr, withinWindow } from "../lib";
 import { DataTable, GroupTable } from "../screens/Panel";
 import { rollUpByMonth } from "../analytics";
 import { OrdersTab } from "../tabs/OrdersTab";
@@ -12,33 +11,27 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
   const [purch,setPurch]=useState(null); const [purchErr,setPurchErr]=useState("");
   const [openPurch,setOpenPurch]=useState(null); const [timelines,setTimelines]=useState({});
   const [takeCounts,setTakeCounts]=useState({}); const [takeReasons,setTakeReasons]=useState({}); const [takeNotes,setTakeNotes]=useState(""); const [takeSaving,setTakeSaving]=useState(false); const [takeStaff,setTakeStaff]=useState(defStaff(user));
-  const [trips,setTrips]=useState([]); const [stock,setStock]=useState([]); const [audit,setAudit]=useState([]);
-  const [loading,setLoading]=useState(true);
-  const [expanded,setExpanded]=useState({}); const [editItem,setEditItem]=useState(null);
+  const [trips,setTrips]=useState([]); const [stock,setStock]=useState([]);
+  const [loading,setLoading]=useState(true); const [editItem,setEditItem]=useState(null);
   const [editVals,setEditVals]=useState({}); const [editReason,setEditReason]=useState("");
-  const [editStaff,setEditStaff]=useState(defStaff(user)); const [lockStaff,setLockStaff]=useState(defStaff(user));
+  const [editStaff,setEditStaff]=useState(defStaff(user)); const lockStaff=defStaff(user);
   const [saving,setSaving]=useState(false); const [err,setErr]=useState("");
-  const [addingToTrip,setAddingToTrip]=useState(null);
   const [adjItem,setAdjItem]=useState(null); const [adjQty,setAdjQty]=useState(1); const [adjReason,setAdjReason]=useState("Damaged"); const [adjNotes,setAdjNotes]=useState(""); const [adjStaff,setAdjStaff]=useState(defStaff(user));
-  const [addExtraItems,setAddExtraItems]=useState([{id:1,name:"",category:"living",qty_in:1,unit_cost:"",selling_price:""}]);
 
   useEffect(()=>{loadAll();},[]);
   const loadAll=async()=>{
     setLoading(true);
     try{
-      const [t,s,a]=await Promise.all([
+      const [t,s]=await Promise.all([
         sb.get("karu_trips","select=*&order=created_at.desc"),
-        sb.get("karu_stock","select=*&order=created_at.desc"),
-        sb.get("karu_audit","select=*&order=changed_at.desc&limit=300")
+        sb.get("karu_stock","select=*&order=created_at.desc")
       ]);
-      setTrips(t); setStock(s); setAudit(a);
+      setTrips(t); setStock(s);
     }catch(e){console.error(e);}
     setLoading(false);
   };
 
-  const toggleExpand=id=>setExpanded(x=>({...x,[id]:!x[id]}));
   const stockForTrip=tripNo=>stock.filter(s=>s.trip_no===tripNo);
-  const auditForTrip=tripNo=>audit.filter(a=>a.trip_no===tripNo);
 
   // Send a received purchase back to its order for editing. Receiving moved no money, so
   // nothing financial is undone. Refused the moment any of it has sold.
@@ -59,6 +52,8 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
     setSaving(false);
   };
   const lockTrip=async t=>{
+    const noPrice=stockForTrip(t.trip_no).filter(x=>!(Number(x.selling_price)>0)).length;
+    if(noPrice){ alert(`${noPrice} item${noPrice===1?" has":"s have"} no selling price. Set ${noPrice===1?"it":"them"} under Items first, otherwise locking freezes ${noPrice===1?"it":"them"} at nothing.`); return; }
     if(!confirm(`Lock ${t.trip_no}? No edits after this.`)) return;
     setSaving(true);
     try{
@@ -111,30 +106,6 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
     setSaving(false);
   };
 
-  const saveAddItems=async(t)=>{
-    const vi=addExtraItems.filter(i=>i.name&&Number(i.unit_cost)>0);
-    if(!vi.length){alert("Add at least one item with name and cost.");return;}
-    const noP=vi.find(i=>!(Number(i.selling_price)>0));
-    if(noP){alert(`Set a selling price for ${noP.name}.`);return;}
-    setSaving(true);
-    try{
-      const added=await sb.post("karu_stock",vi.map(i=>({trip_id:t.id,trip_no:t.trip_no,order_no:t.order_no||null,name:i.name,category:i.category,qty_in:Number(i.qty_in),qty_sold:0,unit_cost:Number(i.unit_cost),selling_price:Number(i.selling_price||0),date_in:t.date})));
-      const addedCost=vi.reduce((s,i)=>s+(Number(i.qty_in)*Number(i.unit_cost)),0);
-      await sb.patch("karu_trips",t.id,{total_cost:Number(t.total_cost)+addedCost});
-      const pf=t.paid_from||"sacco"; const ashort=lockStaff.split(" ")[0];
-      try{
-      if(pf==="personal") await recordMoney({account:"owed_"+ashort.toLowerCase(),amount:addedCost,type:"trip_personal",partner:lockStaff,ref:t.trip_no,description:`${t.trip_no} extra items (paid by ${ashort})`,date:t.date,recorded_by:lockStaff});
-      else await recordMoney({account:pf,amount:-addedCost,type:"trip",ref:t.trip_no,description:`${t.trip_no} extra items`,date:t.date,recorded_by:lockStaff});
-      }catch(e2){ try{ for(const r of (added||[])) await sb.del("karu_stock",r.id); await sb.patch("karu_trips",t.id,{total_cost:Number(t.total_cost)}); }catch{ throw new Error("Items were added but the money was NOT recorded. Check this trip and the Ledger."); } throw e2; }
-      await logIntake({order_no:t.order_no||null,trip_no:t.trip_no,event:"items_added",amount:addedCost,account:pf,qty:vi.length,note:`${vi.length} item${vi.length===1?"":"s"} added after the trip was saved`,by:lockStaff});
-      if(onMoney) onMoney();
-      await logAudit({trip_no:t.trip_no,record_id:t.id,action:"add_items",reason:`Added ${vi.length} item(s) to trip`,changed_by:lockStaff});
-      setAddingToTrip(null);
-      setAddExtraItems([{id:1,name:"",category:"living",qty_in:1,unit_cost:"",selling_price:""}]);
-      await loadAll();
-    }catch(e){alert("Failed: "+e.message);}
-    setSaving(false);
-  };
 
 
   // Live stock rows with computed available qty for counting
@@ -214,6 +185,7 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
                   </div>
                   <div style={{display:"flex",gap:2,flexShrink:0}}>
                     {can(user,"adjust")&&<button onClick={()=>{setAdjItem(b);setAdjQty(1);}} style={{background:"none",border:"none",color:"#C2CBD6",fontSize:14,padding:"8px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Adjust</button>}
+                    {can(user,"edit")&&!priceLocked(b)&&withinWindow(b.created_at)&&<button onClick={()=>startEdit(b,trips.find(t=>t.trip_no===b.trip_no))} style={{background:"none",border:"none",color:"#E85B5B",fontSize:14,padding:"8px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Edit</button>}
                   </div>
                 </div>);
               })}
@@ -322,120 +294,33 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
 
   // One trip, with everything you can do to it: price the items, adjust, edit, add forgotten
   // items, lock. It used to be a view of its own. It now sits inside the purchase it belongs to.
-  const renderTrip=(t)=>{
-  const isOpen=expanded[t.id];
-  const tItems=stockForTrip(t.trip_no);
-  const logs=auditForTrip(t.trip_no);
-  const locked=t.status==="locked";
-  return (
-    <div key={t.id} className={`tbl-row${isOpen?" open":""}`}>
-      <div className="tbl-r" onClick={()=>toggleExpand(t.id)} style={{gridTemplateColumns:"minmax(0,1fr) 92px 78px"}}>
-        <div style={{display:"flex",alignItems:"center",gap:10,minWidth:0}}>
-          <span className="chev"/>
-          <div style={{minWidth:0}}>
-            <div style={{fontSize:15,fontWeight:600,color:"#F5C000"}}>{t.trip_no}</div>
-            <div className="tbl-sub">{t.date} · {t.created_by?.split(" ")[0]} · {tItems.length} item{tItems.length!==1?"s":""}</div>
-            {locked&&<div className="tbl-sub" style={{color:"#4CAF50"}}>Locked by {t.locked_by?.split(" ")[0]} on {t.locked_at?new Date(t.locked_at).toLocaleDateString("en-KE"):""}</div>}
+  // ── A purchase's trip ───────────────────────────────────────────────────────────────────
+  // Two things only. Pricing lives in Items, where every batch of a product is together and
+  // you can price them in one go, and it is offered at the moment of receiving as well.
+  // Adjust lives there too. This was a second copy of both, three tables deep.
+  const tripLine=(t)=>{
+    const locked=t.status==="locked", tItems=stockForTrip(t.trip_no);
+    const unpriced=tItems.filter(x=>!(Number(x.selling_price)>0)).length;
+    return (
+      <div key={t.id} style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",
+          padding:"9px 0",borderTop:"1px solid #16233D"}}>
+        <div style={{minWidth:0,flex:1}}>
+          <div style={{fontSize:14,fontWeight:600,color:"#F5C000"}}>{t.trip_no}</div>
+          <div style={{fontSize:12,color:"#8A97A8"}}>
+            {t.date} · {tItems.length} item{tItems.length===1?"":"s"} · {fmtK(Number(t.total_cost||0))}
+            {locked?` · locked by ${(t.locked_by||"").split(" ")[0]}`:unpriced?` · ${unpriced} without a price`:""}
           </div>
         </div>
-        <div className="num" style={{fontWeight:600,fontSize:15}}>{Number(t.total_cost).toLocaleString()}</div>
-        <div style={{textAlign:"right"}}><span className={`badge ${locked?"b-g":"b-y"}`}>{locked?"Locked":"Open"}</span></div>
-      </div>
-      {isOpen&&(
-        <div className="tbl-x" style={{paddingTop:10}}>
-          <div className="tbl" style={{margin:"0 0 8px"}}>
-            <div className="tbl-h" style={{gridTemplateColumns:"minmax(0,1fr) 42px 62px 78px"}}><span>Item</span><span className="num">Left</span><span className="num">Cost</span><span className="num">Price</span></div>
-            {tItems.map(s=>{
-              const adj=s.qty_adjusted||0; const avail=s.qty_in-s.qty_sold-adj; const op=!!itemOpen["t"+s.id]; const has=Number(s.selling_price)>0;
-              return (
-                <div key={s.id} className={`tbl-row${op?" open":""}`}>
-                  <div className="tbl-r" onClick={()=>setItemOpen(x=>({...x,["t"+s.id]:!x["t"+s.id]}))} style={{gridTemplateColumns:"minmax(0,1fr) 42px 62px 78px"}}>
-                    <div style={{minWidth:0}}><div style={{fontSize:15,fontWeight:600,lineHeight:1.25,wordBreak:"break-word"}}>{s.name}</div><div className="tbl-sub">{catLabel(s.category)} · In {s.qty_in}{Number(s.qty_sold)>0?` · Sold ${s.qty_sold}`:""}{adj>0?` · Adj ${adj}`:""}</div></div>
-                    <div className="num" style={{fontSize:15,fontWeight:600,color:avail>0?"#4CAF50":"#E85B5B"}}>{avail}</div>
-                    <div className="num" style={{fontSize:14,color:"#C2CBD6"}}>{Number(s.unit_cost).toLocaleString()}</div>
-                    <div className="num" style={{fontSize:14,fontWeight:600,color:has?"#FFFFFF":"#E8A45B"}}>{has?Number(s.selling_price).toLocaleString():"No price"}</div>
-                  </div>
-                  {op&&<div className="tbl-x" style={{background:"#050A1F"}}>
-                    {!priceLocked(s)&&priceEditor([s],"b"+s.id,Number(s.selling_price),!has,"Selling price (KSh)")}
-                    <div style={{display:"flex",gap:2}}>
-                      {avail>0&&can(user,"adjust")&&<button onClick={()=>{setAdjItem(s);setAdjQty(1);}} style={{background:"none",border:"none",color:"#C2CBD6",fontSize:14,padding:"8px 8px 8px 0",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Adjust stock</button>}
-                      {!locked&&can(user,"edit")&&withinWindow(s.created_at)&&<button onClick={()=>startEdit(s,t)} style={{background:"none",border:"none",color:"#E85B5B",fontSize:14,padding:"8px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Edit item</button>}
-                    </div>
-                  </div>}
-                </div>
-              );
-            })}
-          </div>
-          {!locked&&(
-            <div style={{marginTop:10,paddingTop:10,borderTop:"1px solid #0F1A3A"}}>
-              {addingToTrip?.id===t.id?(
-                <div>
-                  <div style={{fontSize:15,fontWeight:600,marginBottom:10,color:"#F5C000"}}>Add items to {t.trip_no}</div>
-                  {addExtraItems.map(i=>(
-                    <div key={i.id} style={{borderBottom:"1px solid #1A2A4A",padding:"6px 0 14px",marginBottom:12}}>
-                      <div style={{display:"grid",gridTemplateColumns:"1fr 28px",gap:5,marginBottom:5}}>
-                        <ProductSearch user={user} value={i.name} onChange={v=>setAddExtraItems(x=>x.map(a=>a.id===i.id?{...a,name:v}:a))} onPick={p=>setAddExtraItems(x=>x.map(a=>a.id===i.id?{...a,name:p.name,category:p.category,unit_cost:p.default_cost>0?String(p.default_cost):a.unit_cost,selling_price:p.default_price>0?String(p.default_price):a.selling_price}:a))} placeholder="Search product..."/>
-                        <button onClick={()=>setAddExtraItems(x=>x.filter(a=>a.id!==i.id))} style={{background:"none",border:"none",color:"#E85B5B",cursor:"pointer",fontSize:16}}>x</button>
-                      </div>
-                      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:5}}>
-                        <select value={i.category} onChange={e=>setAddExtraItems(x=>x.map(a=>a.id===i.id?{...a,category:e.target.value}:a))} style={{background:"transparent",border:"none",borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"9px 2px",color:"#E8E2D4",fontSize:15}}>{CAT_OPTS.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select>
-                        <input type="number" value={i.qty_in} min={1} onChange={e=>setAddExtraItems(x=>x.map(a=>a.id===i.id?{...a,qty_in:e.target.value}:a))} placeholder="Qty" style={{background:"transparent",border:"none",borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"9px 2px",color:"#E8E2D4",fontSize:15,textAlign:"center",width:"100%"}}/>
-                        <input required type="number" value={i.unit_cost} onChange={e=>setAddExtraItems(x=>x.map(a=>a.id===i.id?{...a,unit_cost:e.target.value}:a))} placeholder="Cost (KSh)" style={{background:"transparent",border:"none",borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"9px 2px",color:"#E8E2D4",fontSize:15,width:"100%"}}/>
-                      </div>
-                      <input required type="number" value={i.selling_price} onChange={e=>setAddExtraItems(x=>x.map(a=>a.id===i.id?{...a,selling_price:e.target.value}:a))} placeholder="Sell at (KSh) - required" style={{width:"100%",background:"transparent",border:"none",borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"8px 2px",fontSize:15,color:"#FFFFFF",marginTop:8}}/>
-                    </div>
-                  ))}
-                  <button className="btn-g" onClick={()=>setAddExtraItems(x=>[...x,{id:Date.now(),name:"",category:"living",qty_in:1,unit_cost:"",selling_price:""}])} style={{width:"100%",fontSize:14,marginBottom:8}}>+ Add another</button>
-                  <div style={{display:"flex",gap:8}}>
-                    <button className="btn-y" onClick={()=>saveAddItems(t)} disabled={saving} style={{flex:1,fontSize:14}}>{saving?"Saving...":"Save Items"}</button>
-                    <button className="btn-g" onClick={()=>{setAddingToTrip(null);setAddExtraItems([{id:1,name:"",category:"living",qty_in:1,unit_cost:"",selling_price:""}]);}} style={{fontSize:14}}>Cancel</button>
-                  </div>
-                </div>
-              ):(
-                <button onClick={()=>setAddingToTrip(t)} style={{background:"none",border:"none",color:"#F5C000",fontSize:15,padding:"8px 0",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>+ Add forgotten items</button>
-              )}
-            </div>
-          )}
-          {!locked&&can(user,"lock")&&(
-            <div style={{marginTop:12}}>
-              <details className="dtl">
-                <summary style={{textAlign:"center",background:"rgba(76,175,80,0.1)",border:"1px solid rgba(76,175,80,0.3)",color:"#4CAF50",padding:"11px",borderRadius:8,fontSize:16,fontWeight:600}}>Lock trip</summary>
-                <div style={{paddingTop:12}}>
-                  <div style={{fontSize:14,color:"#A9B5C6",marginBottom:8}}>Who is confirming?</div>
-                  <div className="tog" style={{marginBottom:10}}>{STAFF.map(s=><button key={s} className={`tog-btn${lockStaff===s?" on":""}`} onClick={()=>setLockStaff(s)}>{s.split(" ")[0]}</button>)}</div>
-                  <button className="btn-y" onClick={()=>lockTrip(t)} disabled={saving} style={{width:"100%",fontSize:16}}>{saving?"Locking...":"Confirm lock"}</button>
-                </div>
-              </details>
-              {t.order_no&&can(user,"edit")&&(
-                <button className="btn-g" onClick={()=>sendBack(t)} disabled={saving}
-                  style={{width:"100%",marginTop:8,fontSize:14,borderColor:"rgba(232,91,91,0.3)",color:"#E85B5B"}}>
-                  Send back to {t.order_no}
-                </button>
-              )}
-            </div>
-          )}
-          {logs.length>0&&(
-            <details className="dtl" style={{marginTop:12,paddingTop:10,borderTop:"1px solid #0F1A3A"}}>
-              <summary style={{fontSize:14,color:"#A9B5C6",padding:"4px 0"}}>History ({logs.length})</summary>
-              <div style={{marginTop:8}}>
-              {logs.map(a=>(
-                <div key={a.id} className="audit-entry">
-                  <span style={{color:"#8899AA"}}>{new Date(a.changed_at).toLocaleDateString("en-KE",{day:"2-digit",month:"short"})} {new Date(a.changed_at).toLocaleTimeString("en-KE",{hour:"2-digit",minute:"2-digit",hour12:true})}</span>
-                  {" "}<span style={{color:"#E8E2D4"}}>{a.changed_by?.split(" ")[0]}</span>
-                  {" "}<span style={{color:"#F5C000"}}>{a.action}</span>
-                  {a.field_changed&&<span style={{color:"#8899AA"}}> · {a.field_changed}: {a.old_value} to {a.new_value}</span>}
-                  {a.reason&&<div style={{color:"#8A97A8",paddingLeft:4}}>"{a.reason}"</div>}
-                </div>
-              ))}
-              </div>
-            </details>
-          )}
-        </div>
-      )}
-    </div>
-  );
+        {!locked&&can(user,"stock")&&
+          <button className="btn-g" onClick={()=>lockTrip(t)} disabled={saving}
+            style={{fontSize:13,padding:"6px 12px"}}>{saving?"...":"Lock the purchase"}</button>}
+        {!locked&&t.order_no&&can(user,"stock")&&
+          <button className="btn-g" onClick={()=>sendBack(t)} disabled={saving}
+            style={{fontSize:13,padding:"6px 12px",borderColor:"rgba(232,91,91,0.3)",color:"#E85B5B"}}>Reverse the purchase</button>}
+      </div>);
   };
-  const tripTable=arr=>(<div className="tbl"><div className="tbl-h" style={{gridTemplateColumns:"minmax(0,1fr) 92px 78px"}}><span>Trip</span><span className="num">Cost</span><span className="num">Status</span></div>{arr.map(renderTrip)}</div>);
+
+  const tripTable=arr=><div>{arr.map(tripLine)}</div>;
   // ── Purchases ───────────────────────────────────────────────────────────────────────────
   // The one list of how stock got here: the order, what was paid, the trip it arrived as, and
   // everything you can still do to that trip. Rolled up the same way as Orders.
