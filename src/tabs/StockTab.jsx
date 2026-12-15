@@ -298,11 +298,16 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
   // ── Purchases ───────────────────────────────────────────────────────────────────────────
   // The one list of how stock got here: the order, what was paid, the trip it arrived as, and
   // everything you can still do to that trip. Rolled up the same way as Orders.
+  // A name beats a count of one, and what is still owed cannot be read off the rest of the
+  // row, which is the test a column has to pass.
   const purchCols=[
     {key:"purchase_no",label:"Purchase",align:"left",color:r=>r.group?"#F5C000":"#E8E2D4",bold:true},
-    {key:"suppliers",label:"Sup",fmt:r=>r.suppliers||"-",color:"#8A97A8"},
+    {key:"supplier_names",label:"Supplier",align:"left",color:"#8A97A8",
+     fmt:r=>r.group?`${r.suppliers_live||0} supplier${(r.suppliers_live||0)===1?"":"s"}`
+                   :(Number(r.suppliers_live)>1?`${r.suppliers_live} suppliers`:(r.supplier_names||"-"))},
     {key:"cost",label:"Cost",fmt:r=>fmtK(r.cost),color:"#E8A45B",bold:true},
-    {key:"stage",label:"Stage",fmt:r=>r.group?"":r.stage,color:r=>STAGE_COLOR[r.stage]||"#8899AA"},
+    {key:"owing",label:"Owing",color:r=>Number(r.owing)>0.5?"#E85B5B":"#4A5568",bold:true,
+     fmt:r=>Number(r.owing)>0.5?fmtK(Number(r.owing)):(r.group?"":"-")},
   ];
   const tripsForPurchase=p=>trips.filter(t=>(p.order_no&&t.order_no===p.order_no)||(!p.order_no&&t.trip_no===p.purchase_no));
   // What a purchase is made of. The trip number is already on the row above, so it is only
@@ -339,7 +344,12 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
         {vr!=null&&vr!==0&&<div style={{fontSize:13,color:vr>0?"#E85B5B":"#4CAF50",marginBottom:8}}>
           Cost {vr>0?"over":"under"} the order by {fmtK(Math.abs(vr))} (ordered {fmtK(Number(p.ordered_cost))}, paid {fmtK(Number(p.actual_cost))})
         </div>}
-        {Number(p.deposits_paid)>0&&<div style={{fontSize:13,color:"#8899AA",marginBottom:8}}>Deposits paid: {fmtK(Number(p.deposits_paid))}</div>}
+        {Number(p.owing)>0.5
+          ? <div style={{fontSize:13,color:"#E85B5B",marginBottom:8}}>
+              Still owed: {fmtK(Number(p.owing))} of {fmtK(Number(p.ordered_cost))}, {fmtK(Number(p.deposits_paid))} paid so far
+            </div>
+          : Number(p.deposits_paid)>0&&Math.abs(Number(p.deposits_paid)-Number(p.cost))>0.5&&
+            <div style={{fontSize:13,color:"#8899AA",marginBottom:8}}>Paid so far: {fmtK(Number(p.deposits_paid))}</div>}
 
         {mine.map(t=>{
           const rows=stockForTrip(t.trip_no), locked=t.status==="locked";
@@ -402,9 +412,13 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
     );
   };
   const purchGroupRows=gs=>gs.map(g=>g.kind==="row"
-    ? {...g.row,key:g.row.purchase_no,sub:`${String(g.row.started||"").slice(0,10)}${g.row.trip_no?" · "+g.row.trip_no:""}`,
+    ? {...g.row,key:g.row.purchase_no,
+       sub:<span>{String(g.row.started||"").slice(0,10)}
+             {g.row.trip_no?" · "+g.row.trip_no:""}
+             {" · "}<span style={{color:STAGE_COLOR[g.row.stage]||"#8899AA"}}>{g.row.stage}</span></span>,
        detail:purchDetail(g.row)}
-    : {key:g.key,purchase_no:g.label,sub:g.sub,group:true,suppliers:g.totals.suppliers,cost:g.totals.cost,
+    : {key:g.key,purchase_no:g.label,sub:g.sub,group:true,suppliers_live:g.totals.suppliers_live,
+       cost:g.totals.cost,owing:g.totals.owing,
        detail:<GroupTable cols={purchCols} minWidth={320} rows={purchGroupRows(g.children)}/>});
   const renderPurchases=()=>{
     if(purchErr) return <div style={{fontSize:14,color:"#E85B5B",padding:"14px 0",lineHeight:1.5}}>{purchErr}</div>;
@@ -412,7 +426,7 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
     const rows=purch.map(p=>({...p,cost:p.actual_cost!=null?Number(p.actual_cost):Number(p.ordered_cost||0)}))
       .sort((a,b)=>String(b.started||"").localeCompare(String(a.started||"")));
     return <DataTable cols={purchCols}
-      rows={purchGroupRows(rollUpByMonth(rows,todayStr(),{dateOf:r=>r.started,sumKeys:["suppliers","cost"],noun:"purchase"}))}
+      rows={purchGroupRows(rollUpByMonth(rows,todayStr(),{dateOf:r=>r.started,sumKeys:["suppliers_live","cost","owing"],noun:"purchase"}))}
       onTap={r=>setOpenPurch(openPurch===r.key?null:r.key)}
       openKey={openPurch} empty="No purchases yet."/>;
   };
