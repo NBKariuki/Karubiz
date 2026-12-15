@@ -71,7 +71,7 @@ export default function App() {
       </div>
     </div>
     <SaleTab ref={saleRef} user={user} onMoney={refreshBal} onLayer={setLayerOpen}/>
-    <Fab show={!layerOpen&&!panel} onNew={()=>saleRef.current&&saleRef.current.openNew()} onHistory={()=>saleRef.current&&saleRef.current.openHistory()}/>
+    <Fab show={activeTab==="home"&&!layerOpen&&!panel} onNew={()=>saleRef.current&&saleRef.current.openNew()} onHistory={()=>saleRef.current&&saleRef.current.openHistory()}/>
     {panel&&<SidePanel user={user} bal={bal} onClose={()=>setPanel(false)} onChange={refreshBal} onLogout={doLogout}/>}
     <nav className="nav">{tabs.map(([id,label,icon])=>(
       <button key={id} className={`nav-btn${activeTab===id?" on":""}`} onClick={()=>{setStockSection(null);setOrderFilter(null);setTab(id);}}><span className="ni">{icon}</span>{label}</button>

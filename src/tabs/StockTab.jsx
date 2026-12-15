@@ -1,15 +1,16 @@
 import { useState, useEffect } from "react";
 import { CAT_OPTS, STAFF, can, catLabel, defStaff, errMsg, fmtK, logAudit, sb, todayStr, withinWindow } from "../lib";
 import { DataTable, GroupTable } from "../screens/Panel";
+import { PriceSheet } from "../screens/PriceSheet";
 import { rollUpByMonth } from "../analytics";
 import { OrdersTab } from "../tabs/OrdersTab";
 
 export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
   const [section,setSection]=useState(initialSection||"orders"); // stock | orders | count
-  const [priceDraft,setPriceDraft]=useState({}); const [priceSaving,setPriceSaving]=useState(false);
   const [stockView,setStockView]=useState("items"); const [stockQ,setStockQ]=useState(""); const [itemOpen,setItemOpen]=useState({}); const [noPriceOnly,setNoPriceOnly]=useState(false);
   const [purch,setPurch]=useState(null); const [purchErr,setPurchErr]=useState("");
-  const [openPurch,setOpenPurch]=useState(null); const [logOpen,setLogOpen]=useState({}); const [timelines,setTimelines]=useState({});
+  const [openPurch,setOpenPurch]=useState(null); const [logOpen,setLogOpen]=useState({});
+  const [priceOn,setPriceOn]=useState(null); const [priceSaving,setPriceSaving]=useState(false); const [timelines,setTimelines]=useState({});
   const [takeCounts,setTakeCounts]=useState({}); const [takeReasons,setTakeReasons]=useState({}); const [takeNotes,setTakeNotes]=useState(""); const [takeSaving,setTakeSaving]=useState(false); const [takeStaff,setTakeStaff]=useState(defStaff(user));
   const [trips,setTrips]=useState([]); const [stock,setStock]=useState([]);
   const [loading,setLoading]=useState(true); const [editItem,setEditItem]=useState(null);
@@ -113,33 +114,6 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
   // Set the selling price on one or more batches (any signed-in owner or manager, even on a locked trip) and log it.
   // Once a price is set on a locked trip it is final. Unpriced batches can still be priced, and open trips stay editable.
   const priceLocked=b=>{ const tr=trips.find(x=>x.trip_no===b.trip_no); const locked=tr?tr.status==="locked":true; return locked&&Number(b.selling_price)>0; };
-  const setPrices=async(batches,raw,key)=>{
-    const p=Number(raw);
-    if(!(p>0)){alert("Enter a selling price above zero.");return;}
-    const todo=batches.filter(b=>!priceLocked(b));
-    if(!todo.length){alert("These prices are locked because the trip is locked.");return;}
-    setPriceSaving(true);
-    try{
-      for(const b of todo){
-        if(Number(b.selling_price)===p) continue;
-        await sb.patch("karu_stock",b.id,{selling_price:p});
-        await logAudit({trip_no:b.trip_no,record_id:b.id,action:"set_price",field_changed:"selling_price",old_value:String(b.selling_price||0),new_value:String(p),reason:"Selling price set",changed_by:user.full_name});
-      }
-      // Keep the product's default (quoted) price in step, but never overwrite one that is already set.
-      try{
-        const names=[...new Set(todo.map(b=>String(b.name||"").trim().toLowerCase()))];
-        const prods=await sb.get("karu_products","select=id,name,default_price");
-        for(const pr of prods){ if(names.includes(String(pr.name||"").trim().toLowerCase())&&!(Number(pr.default_price)>0)) await sb.patch("karu_products",pr.id,{default_price:p}); }
-      }catch(e){ console.error("product price:",e); }
-      setPriceDraft(x=>{ const n={...x}; delete n[key]; return n; });
-      await loadAll();
-    }catch(e){alert("Could not save the price: "+errMsg(e));}
-    setPriceSaving(false);
-  };
-  const priceEditor=(batches,key,current,focus,label)=>(can(user,"adjust")&&<div style={{display:"flex",gap:10,alignItems:"flex-end",padding:"6px 0 10px"}}>
-    <div className="field" style={{flex:1,marginBottom:0}}><label>{label}</label><input type="number" inputMode="decimal" autoFocus={focus} value={priceDraft[key]!==undefined?priceDraft[key]:(current>0?current:"")} onChange={e=>setPriceDraft(x=>({...x,[key]:e.target.value}))} placeholder="e.g. 1500"/></div>
-    <button className="btn-y" disabled={priceSaving} onClick={()=>setPrices(batches,priceDraft[key]!==undefined?priceDraft[key]:current,key)} style={{padding:"10px 18px"}}>{priceSaving?"...":"Save"}</button>
-  </div>);
   const renderItems=()=>{
     if(loading) return <div style={{textAlign:"center",padding:"2rem",color:"#8A97A8"}}>Loading...</div>;
     const groups={};
@@ -175,20 +149,27 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
             </div>
             {open&&<div className="tbl-x">
               <div style={{fontSize:13,color:"#8A97A8",padding:"6px 0"}}>Stock value {fmtK(r.val)}{r.noPrice&&!r.allNoPrice?" · * some batches have no price":""}</div>
-              {(()=>{ const ok=r.batches.filter(b=>!priceLocked(b)); return ok.length?priceEditor(ok,r.key,r.price,r.allNoPrice,ok.length<r.batches.length?"Selling price for open batches (KSh)":"Selling price for all batches (KSh)"):null; })()}
-              {r.batches.slice().sort((a,b)=>(a.trip_no||"").localeCompare(b.trip_no||"")).map(b=>{
-                const tr=trips.find(x=>x.trip_no===b.trip_no); const locked=tr?tr.status==="locked":true;
-                return (<div key={b.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,padding:"8px 0",borderTop:"1px solid #101B36"}}>
+              {r.batches.slice().sort((a,b)=>(a.trip_no||"").localeCompare(b.trip_no||"")).map(b=>(
+                <div key={b.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,padding:"8px 0",borderTop:"1px solid #101B36"}}>
                   <div style={{minWidth:0}}>
                     <div style={{fontSize:14,color:"#C2CBD6"}}>{b.trip_no}<span style={{color:"#8A97A8"}}> · in {b.date_in?.slice(5)||""}</span></div>
                     <div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>{b.available} left of {b.qty_in} · Cost {Number(b.unit_cost).toLocaleString()} · {Number(b.selling_price)>0?`Sell ${Number(b.selling_price).toLocaleString()}`:<span style={{color:"#E8A45B"}}>No price set</span>}</div>
                   </div>
-                  <div style={{display:"flex",gap:2,flexShrink:0}}>
-                    {can(user,"adjust")&&<button onClick={()=>{setAdjItem(b);setAdjQty(1);}} style={{background:"none",border:"none",color:"#C2CBD6",fontSize:14,padding:"8px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Adjust</button>}
-                    {can(user,"edit")&&!priceLocked(b)&&withinWindow(b.created_at)&&<button onClick={()=>startEdit(b,trips.find(t=>t.trip_no===b.trip_no))} style={{background:"none",border:"none",color:"#E85B5B",fontSize:14,padding:"8px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Edit</button>}
+                  <div style={{display:"flex",gap:6,flexShrink:0}}>
+                    {can(user,"adjust")&&!priceLocked(b)&&<button className="btn-g" onClick={()=>{setAdjItem(b);setAdjQty(1);}}
+                      style={{fontSize:13,padding:"5px 11px"}}>Write off</button>}
+                    {/* Reversing the purchase is the ordinary way to fix a wrong cost, but it
+                        refuses once anything has sold. Correct is offered only in that case,
+                        which is the one it alone can answer. */}
+                    {can(user,"edit")&&!priceLocked(b)&&withinWindow(b.created_at)&&Number(b.qty_sold||0)>0&&
+                      <button className="btn-g" onClick={()=>startEdit(b,trips.find(t=>t.trip_no===b.trip_no))}
+                        style={{fontSize:13,padding:"5px 11px",borderColor:"rgba(232,91,91,0.3)",color:"#E85B5B"}}>Correct</button>}
                   </div>
-                </div>);
-              })}
+                </div>))}
+              {(()=>{ const ok=r.batches.filter(b=>!priceLocked(b)); return ok.length&&can(user,"adjust")?(
+                <button className="btn-g" onClick={()=>setPriceOn({name:r.name,rows:ok})}
+                  style={{marginTop:9,fontSize:13,padding:"6px 12px"}}>{r.allNoPrice?"Set the price":"Change the price"}</button>
+              ):null; })()}
             </div>}
           </div>);
         })}
@@ -434,8 +415,22 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
 
   return (
     <div>
+        {priceOn&&<PriceSheet
+      title={`What is ${priceOn.name} selling for?`}
+      note="Locked purchases are left out. Their prices are frozen."
+      rows={priceOn.rows} busy={priceSaving} onClose={()=>setPriceOn(null)}
+      onSave={async ch=>{
+          setPriceSaving(true);
+          try{
+            for(const c of ch) await sb.patch("karu_stock",c.id,{selling_price:c.selling_price});
+            await logAudit({action:"price",field_changed:priceOn.name,
+              new_value:ch.map(c=>c.selling_price).join(", "),reason:"Price set from Items",changed_by:user.full_name});
+            setPriceOn(null); await loadAll();
+          }catch(e){ alert("Could not save the prices: "+errMsg(e)); }
+          setPriceSaving(false);
+      }}/>}
       {can(user,"orders")&&(
-        <div className="tabs">
+      <div className="tabs">
           <button className={section==="orders"?"on":""} onClick={()=>setSection("orders")}>Orders</button>
           <button className={section==="stock"?"on":""} onClick={()=>setSection("stock")}>Stock</button>
           {can(user,"users")&&<button className={section==="count"?"on":""} onClick={()=>setSection("count")}>Count</button>}

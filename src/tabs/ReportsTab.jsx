@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { errMsg, fmtK, getMoney, isDirect, sb, todayStr } from "../lib";
-import { fmt, num, pctChange, pctDelta, ptsDelta, TONE, trendOf, pd, ds, addDays, clampDay, rangesFor, ewma, sdev, sumOf, weekStart, STATUS_COLOR, statusFor, planNote, reconSummary, causeLabel, breakEven, runwayWeeks, daysIn } from "../analytics";
+import { fmt, num, pctChange, pctDelta, ptsDelta, TONE, trendOf, addDays, rangesFor, ewma, sdev, sumOf, weekStart, STATUS_COLOR, statusFor, planNote, reconSummary, causeLabel, breakEven, runwayWeeks, daysIn } from "../analytics";
 
 
 const PERIODS = [["week","7 days"],["month","Month"],["year","Year"],["all","All"]];

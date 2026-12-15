@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { PARTNERS, STAFF, can, firstName, fmtK, errMsg, getMoney, partnerKey, recordMoney, sb, todayStr } from "../lib";
+import { PARTNERS, STAFF, can, firstName, fmtK, errMsg, getMoney, partnerKey, recordMoney, todayStr } from "../lib";
 import { CloseDay } from "../screens/CloseDay";
 import { StoreCredit } from "../screens/StoreCredit";
 import { BusinessSettings } from "../screens/BusinessSettings";

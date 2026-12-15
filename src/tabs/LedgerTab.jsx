@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { RECON_CAUSES, causeLabel } from "../analytics";
-import { BIZ, EXP_CATS, EXP_LEGACY, PARTNERS, bizPhones, can, firstName, fmtK, isDirect, logAudit, makeAvgCost, getMoney, partnerKey, errMsg, recordMoney, saleCost, sb, shareOf, sumDirect, todayStr } from "../lib";
+import { BIZ, EXP_CATS, EXP_LEGACY, PARTNERS, bizPhones, firstName, fmtK, isDirect, logAudit, makeAvgCost, getMoney, partnerKey, errMsg, recordMoney, saleCost, sb, shareOf, sumDirect, todayStr } from "../lib";
 import { LoansTab } from "../tabs/LoansTab";
 import { ActBox } from "../screens/ActBox";
 import { Whobar } from "../screens/Whobar";
@@ -11,12 +11,9 @@ export function LedgerTab({user,onMoney,bal,onChange}){
   const [tab,setTab]=useState("overview"); // overview | register | statement | petty | owed
   const [acctFilter,setAcctFilter]=useState("all");
   const [regOpen,setRegOpen]=useState({}); const [pcOpen,setPcOpen]=useState({});
-  const [typeFilter,setTypeFilter]=useState("all");
+  const typeFilter="all";
   const monthStart=new Date().toISOString().slice(0,7)+"-01";
   const [from,setFrom]=useState(monthStart); const [to,setTo]=useState(todayStr());
-  const [stmtAcct,setStmtAcct]=useState("sacco");
-  const lastMonthStart=(()=>{ const d=new Date(); d.setMonth(d.getMonth()-1); return d.toISOString().slice(0,7)+"-01"; })();
-  const lastMonthEnd=(()=>{ const d=new Date(); d.setDate(0); return d.toISOString().split("T")[0]; })();
   const [periods,setPeriods]=useState([{from:monthStart,to:todayStr()}]);
   const [act,setAct]=useState(null); const [saving,setSaving]=useState(false);
   // action fields
@@ -53,7 +50,6 @@ export function LedgerTab({user,onMoney,bal,onChange}){
 
   const ACCTS=[["cash","Cash"],["sacco","Bank"],["petty","Petty Cash"]];
   const acctLabel=a=>({cash:"Cash",sacco:"Bank",petty:"Petty Cash",loans:"Loans"}[a]||(String(a).startsWith("owed_")?"Owed "+String(a).slice(5).replace(/^./,c=>c.toUpperCase()):a));
-  const total=(bal.cash||0)+(bal.sacco||0)+(bal.petty||0);
 
   // ── Capital vs Profit (live) ──
   const stockAtCost=pl.stock.reduce((s,i)=>s+((i.qty_in-i.qty_sold-(i.qty_adjusted||0))*i.unit_cost),0);
@@ -68,12 +64,9 @@ export function LedgerTab({user,onMoney,bal,onChange}){
   const liquidAll=(bal?.cash||0)+(bal?.sacco||0)+(bal?.petty||0);
   // Capital float = total liquid + stock, minus profit already earned = the working capital still circulating
   const totalWorth=liquidAll+stockAtCost;
-  const capitalFloat=totalWorth-netProfitAll;
   // Split the LIQUID total into capital vs realised profit sitting in cash.
   // netProfitAll is realised earnings (sales less COGS, expenses, losses). The profit you can actually
   // take now is that realised profit, capped at how much liquid cash exists; the rest of liquid is capital.
-  const liquidProfitPortion=Math.max(0,Math.min(netProfitAll,liquidAll));
-  const liquidCapitalPortion=liquidAll-liquidProfitPortion;
 
 
   const PETTY_CATS=["Transport","Airtime","Refreshments","Cleaning","Supplies","Other"];
@@ -201,20 +194,12 @@ export function LedgerTab({user,onMoney,bal,onChange}){
   // ── Per-sale cost lookup (for splitting sale rows into capital + profit) ──
   const stockCostByName={};
   pl.stock.forEach(s=>{ const k=s.name.toLowerCase(); if(!stockCostByName[k])stockCostByName[k]=[]; stockCostByName[k].push({cost:Number(s.unit_cost),date:s.date_in}); });
-  const avgCost=name=>{ const arr=stockCostByName[(name||"").toLowerCase()]; if(!arr||!arr.length)return 0; return arr.reduce((s,x)=>s+x.cost,0)/arr.length; };
   const saleSplit=ref=>{ const sale=pl.sales.find(x=>x.receipt_no===ref); if(!sale||!sale.items)return null; const cost=saleCost(sale,avgCostFn); return {cost:Math.round(cost),total:Number(sale.total)}; };
 
   // ── Filtered register with running balance ──
   const inRange=r=>r.date>=from&&r.date<=to;
   const registerRows=rows.filter(r=>inRange(r)&&(acctFilter==="all"||r.account===acctFilter)&&(typeFilter==="all"||r.type===typeFilter));
-  const allTypes=[...new Set(rows.map(r=>r.type))].sort();
 
-  // Statement: opening + movements + closing for one account
-  const stmtAll=rows.filter(r=>r.account===stmtAcct).sort((a,b)=>new Date(a.created_at)-new Date(b.created_at));
-  const opening=stmtAll.filter(r=>r.date<from).reduce((s,r)=>s+Number(r.amount),0);
-  const stmtRows=stmtAll.filter(r=>r.date>=from&&r.date<=to);
-  let run=opening; const stmtWithRun=stmtRows.map(r=>{ run+=Number(r.amount); return {...r,running:run}; });
-  const closing=run;
 
   const pettyRows=rows.filter(r=>r.account==="petty").sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
   const pettySpent=rows.filter(r=>r.account==="petty"&&r.type==="petty_spend").reduce((s,r)=>s+Math.abs(Number(r.amount)),0);
@@ -226,6 +211,7 @@ export function LedgerTab({user,onMoney,bal,onChange}){
     const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"})); a.download=`karu-ledger-${todayStr()}.csv`; a.click();
   };
 
+  if(loading) return <div style={{textAlign:"center",padding:"2rem",color:"#8A97A8"}}>Loading...</div>;
   return (
     <div>
       {/* Balances header */}

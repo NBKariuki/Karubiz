@@ -1,5 +1,5 @@
 import { useState, useEffect, forwardRef, useImperativeHandle } from "react";
-import { BIZ, H, STAFF, bizPhones, can, defStaff, errMsg, fmtK, initials, lineSaved, parseMpesa, recordMoney, savedTotal, sb, stampCosts, todayStr, withinWindow } from "../lib";
+import { BIZ, STAFF, bizPhones, can, defStaff, errMsg, fmtK, initials, lineSaved, parseMpesa, recordMoney, savedTotal, sb, stampCosts, todayStr, withinWindow } from "../lib";
 import { ProductSearch } from "../screens/ProductSearch";
 
 export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
@@ -26,7 +26,7 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
   const [addPayStaff,setAddPayStaff]=useState(defStaff(user)); const [addPaySaving,setAddPaySaving]=useState(false);
   const [addPayAdj,setAddPayAdj]=useState(""); const [showAdj,setShowAdj]=useState(false);
   const [showPending,setShowPending]=useState(false);
-  const [todaySales,setTodaySales]=useState([]); const [showHistory,setShowHistory]=useState(false);
+  const [showHistory,setShowHistory]=useState(false);
   const [histSales,setHistSales]=useState([]); const [voidSale,setVoidSale]=useState(null);
   const [histOpen,setHistOpen]=useState({}); // keys: day/month/year expansion
   const [voidReason,setVoidReason]=useState(""); const [voidStaff,setVoidStaff]=useState(defStaff(user)); const [voiding,setVoiding]=useState(false);
@@ -43,10 +43,9 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
   useEffect(()=>{ if(onLayer) onLayer(layerOpen); },[layerOpen]);
 
   const loadPendingSales=async()=>{ try{ setPendingSales(await sb.get("karu_sales","select=*&balance_due=gt.0&voided=eq.false&order=created_at.desc")); }catch(e){console.error(e);} };
-  const loadToday=async()=>{ try{ setTodaySales(await sb.get("karu_sales",`select=*&date=eq.${todayStr()}&order=created_at.desc`)); }catch(e){console.error(e);} };
   const loadHistory=async()=>{ try{ setHistSales(await sb.get("karu_sales","select=*&order=created_at.desc&limit=500")); }catch(e){console.error(e);} };
   const loadStock=async()=>{ try{ setStockItems(await sb.get("karu_stock","select=*&order=date_in.asc")); }catch(e){console.error(e);} };
-  useEffect(()=>{ loadStock(); loadPendingSales(); loadToday(); },[]);
+  useEffect(()=>{ loadStock(); loadPendingSales(); },[]);
 
   const resetForm=()=>{ setCName("");setCPhone("");setMpesaCode("");setNotes("");setSms("");setParsed(null); setSmsWarn("");setItems([{id:1,name:"",qty:1,price:""}]);setPayType("full");setInitPay("");setCashPart("");setMpesaPart("");setPay("mpesa");setErr("");setStep(1);setCustCredit(0);setUseCredit(false); };
   const openWiz=s=>{ setStaff(s); resetForm();
@@ -87,7 +86,6 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
   const listPriceOf=p=>Number(p.default_price)>0?Number(p.default_price):stockPriceFor(p.name);
   const lineSavedUI=i=>lineSaved({list_price:i.quote,price:i.price,qty:i.qty});
   const savedUI=arr=>arr.reduce((n,i)=>n+lineSavedUI(i),0);
-  const selectStock=(id,s)=>setItems(x=>x.map(i=>i.id===id?{...i,name:s.name,price:String(s.selling_price)}:i));
   const total=items.reduce((s,i)=>s+(Number(i.qty||0)*Number(i.price||0)),0);
   const validItems=items.filter(i=>i.name&&Number(i.price)>0);
 
@@ -162,7 +160,7 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
         data=await legacySave(base);
       }
       if(onMoney) onMoney();
-      await loadStock(); await loadToday(); await loadPendingSales();
+      await loadStock(); await loadPendingSales();
       setConfirmSale(false);
       setWiz(false);
       if(withReceipt) setReceipt(data); else setSaved(data);
@@ -197,7 +195,7 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
       await sb.rpc("karu_void_sale",{p:{id:voidSale.id,reason:voidReason,by:voidStaff}});
       if(onMoney) onMoney();
       setVoidSale(null); setVoidReason("");
-      await loadStock(); await Promise.all([loadToday(),loadHistory(),loadPendingSales()]);
+      await loadStock(); await Promise.all([loadHistory(),loadPendingSales()]);
     }catch(e){alert(/PGRST202|Could not find the function/.test(e.message)?"Update needed: run KARU_SALE_FLOW_V2.sql in Supabase.":"Void failed: "+errMsg(e));}
     setVoiding(false);
   };
@@ -230,7 +228,7 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
       const s=exchSale;
       // One database call: old items back to stock, new items out, credit, sale update and audit succeed or fail together.
       const r=await sb.rpc("karu_exchange_sale",{p:{id:s.id,reason:exchReason,by:exchStaff,items:vi.map(i=>({name:i.name,qty:Number(i.qty)||1,price:Number(i.price),...(Number(i.quote)>Number(i.price)?{list_price:Number(i.quote)}:{})}))}});
-      await loadStock(); await loadToday(); await loadPendingSales();
+      await loadStock(); await loadPendingSales();
       setExchSale(null);
       if(r&&r.short&&r.short.length) alert("Stock was short for: "+r.short.map(x=>`${x.name} (${x.missing})`).join(", ")+". Check the Stock tab.");
       const credit=Number(r&&r.credit||0), newBal=Number(r&&r.balance||0);
@@ -381,7 +379,6 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
 
   const hq=histQ.trim().toLowerCase();
   const histShown=histSales.filter(s=>(can(user,"reports")||s.served_by===user.full_name)&&(!hq||String(s.customer_name||"").toLowerCase().includes(hq)||String(s.receipt_no||"").toLowerCase().includes(hq)));
-  const liveToday=todaySales.filter(s=>!s.voided); const todayTot=liveToday.reduce((a,s)=>a+Number(s.amount_paid||s.total),0);
 
   return (
     <div>
