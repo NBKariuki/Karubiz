@@ -335,6 +335,27 @@ export function OrdersTab({user,onMoney,initialFilter}){
       sub:`${o.order_no} · ${String(o.date||"").slice(0,10)} · ${STATUS_LABEL[st]||st}${s.received_trip_no?" into "+s.received_trip_no:""}`});
   }));
   rows.sort((a,b)=>String(b.o.date||"").localeCompare(String(a.o.date||""))||String(b.o.order_no||"").localeCompare(String(a.o.order_no||"")));
+
+  // A supplier with several orders open at once is one conversation, not three. Group those
+  // into a single row carrying the total, so what you owe them is on one line.
+  const groupBySupplier=rs=>{
+    const by={};
+    rs.forEach(r=>{ const k=(r.s.supplier||"").trim().toLowerCase(); if(k) (by[k]=by[k]||[]).push(r); });
+    const out=[], done=new Set();
+    rs.forEach(r=>{
+      const k=(r.s.supplier||"").trim().toLowerCase();
+      const g=by[k];
+      if(!k||!g||g.length<2){ out.push(r); return; }
+      if(done.has(k)) return;
+      done.add(k);
+      const sum=f=>g.reduce((a,x)=>a+Number(f(x)||0),0);
+      out.push({key:"sup:"+k, group:true, supplier:g[0].s.supplier,
+        sub:`${g.length} orders · ${g.map(x=>String(x.o.order_no||"").replace(/^KARU-ORD-/,"")).join(", ")}`,
+        items:sum(x=>x.items), cost:sum(x=>x.cost), paid:sum(x=>x.paid), bal:sum(x=>x.bal),
+        kids:g});
+    });
+    return out;
+  };
   // ── Received, rolled up ─────────────────────────────────────────────────────────────────
   // The grouping itself lives in analytics.js so it can be checked without rendering.
   const groupRows=gs=>gs.map(g=>g.kind==="row"
@@ -343,7 +364,8 @@ export function OrdersTab({user,onMoney,initialFilter}){
        detail:<GroupTable cols={cols} minWidth={320} rows={groupRows(g.children)}/>});
 
   const cols=[
-    {key:"supplier",label:"Supplier",align:"left",color:r=>r.group?"#F5C000":(STATUS_COLOR[r.st]||"#E8E2D4"),bold:true},
+    {key:"supplier",label:"Supplier",align:"left",bold:true,
+     color:r=>r.group?"#F5C000":(STATUS_COLOR[r.st]||"#E8E2D4")},
     {key:"items",label:"Items",fmt:r=>r.items,color:"#8A97A8"},
     {key:"cost",label:"Cost",fmt:r=>fmtK(r.cost),color:"#E8A45B"},
     {key:"paid",label:"Paid",fmt:r=>r.paid?fmtK(r.paid):"-",color:"#4CAF50"},
@@ -422,7 +444,12 @@ export function OrdersTab({user,onMoney,initialFilter}){
             {filter==="open"?"Still to come":filter==="unpaid"?"Not fully paid":filter==="draft"?"Drafts":filter==="received"?"Received":"Everything"}
           </div>
           <DataTable cols={cols}
-            rows={filter==="received"?groupRows(rollUpReceived(rows,todayStr())):rows.map(r=>({...r,detail:detailFor(r)}))}
+            rows={filter==="received"
+              ? groupRows(rollUpReceived(rows,todayStr()))
+              : groupBySupplier(rows).map(r=>r.group
+                  ? {...r, detail:<GroupTable cols={cols} minWidth={320}
+                      rows={r.kids.map(x=>({...x, supplier:String(x.o.order_no||"").replace(/^KARU-/,""), detail:detailFor(x)}))}/>}
+                  : {...r, detail:detailFor(r)})}
             onTap={r=>{setOpenRow(openRow===r.key?null:r.key);setPayOn(null);}} openKey={openRow}
             empty={filter==="draft"?"No drafts.":"Nothing here."}/>
         </div>}

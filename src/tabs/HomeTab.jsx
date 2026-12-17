@@ -165,10 +165,27 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
           {pace.lastAt>0&&<div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>Last month was {fmtK(pace.lastAt)} by this day.</div>}
           {pace.est&&<div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>On pace for about {fmtK(pace.est)}{pace.months>=2?` (${fmtK(pace.lo)} to ${fmtK(pace.hi)})`:""}.</div>}
         </Card>)}
-      {lines.map(l=>(
-        <Card key={l.k} onClick={l.go} style={{borderLeft:`3px solid ${l.hot?"#E85B5B":"#E8A45B"}`,background:l.hot?"rgba(232,91,91,0.10)":"rgba(232,164,91,0.09)",padding:"12px 14px"}}>
-          <div style={{fontSize:14,color:"#E8E2D4",lineHeight:1.4}}>{l.text}</div>
-        </Card>))}
+      {lines.length>0&&(
+        // One card rather than a stack of them. The bullet carries the urgency: red needs
+        // doing, amber is worth a look. Sorted so the red ones are at the top.
+        <div className="card" style={{padding:"13px 15px"}}>
+          <div style={{display:"flex",alignItems:"baseline",justifyContent:"space-between",marginBottom:9}}>
+            <span style={{fontSize:12,color:"#8A97A8",textTransform:"uppercase",letterSpacing:"0.06em"}}>Needs a look</span>
+            <span style={{fontSize:12,color:"#6B7A8D"}}>
+              {lines.filter(l=>l.hot).length>0&&<span style={{color:"#E85B5B",fontWeight:600}}>{lines.filter(l=>l.hot).length} urgent</span>}
+              {lines.filter(l=>l.hot).length>0&&lines.filter(l=>!l.hot).length>0&&" · "}
+              {lines.filter(l=>!l.hot).length>0&&`${lines.filter(l=>!l.hot).length} to watch`}
+            </span>
+          </div>
+          {[...lines].sort((a,b)=>(b.hot?1:0)-(a.hot?1:0)).map((l,i)=>(
+            <div key={l.k} onClick={l.go} role={l.go?"button":undefined}
+              style={{display:"flex",gap:10,alignItems:"flex-start",padding:"8px 0",
+                borderTop:i?"1px solid #16233D":"none",cursor:l.go?"pointer":"default"}}>
+              <span style={{flexShrink:0,width:8,height:8,borderRadius:"50%",marginTop:6,
+                background:l.hot?"#E85B5B":"#E8A45B"}}/>
+              <span style={{fontSize:14,color:l.hot?"#E8E2D4":"#C2CBD6",lineHeight:1.4}}>{l.text}</span>
+            </div>))}
+        </div>)}
     </div>
   );
 }

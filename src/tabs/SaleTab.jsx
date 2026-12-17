@@ -238,6 +238,7 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
     setExchSaving(false);
   };
 
+  // The long version, for Copy text and for the share sheet where no picture goes.
   const rcptText=r=>{
     const many=(r.items||[]).length>1;
     const il=(r.items||[]).map((i,n)=>
@@ -260,6 +261,23 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
       ...(r.notes?[`Note: ${r.notes}`]:[]), "",
       `Served by ${initials(r.served_by)}. Thank you for your business.`,
       BIZ.address, bizPhones(),
+    ].join("\n");
+  };
+
+  // The short note that goes to WhatsApp. The picture carries the detail, so repeating the
+  // whole receipt above it just makes the person scroll. What stays is the two things worth
+  // being searchable in a chat months later: the receipt number and anything still owed.
+  const waText=r=>{
+    const first=String(r.customer_name||"").trim().split(/\s+/)[0];
+    return [
+      `${first?"Hi "+first+", t":"T"}hank you for shopping with ${BIZ.name}.`,
+      "",
+      `Receipt ${r.receipt_no} · ${niceDate(r.date)} · KSh ${Number(r.total).toLocaleString()}`,
+      ...(r.payment_type==="instalment"&&Number(r.balance_due)>0
+          ?[`Balance due: KSh ${Number(r.balance_due).toLocaleString()}`]:[]),
+      "",
+      BIZ.tagline,
+      bizPhones(),
     ].join("\n");
   };
   const copyText=()=>navigator.clipboard.writeText(rcptText(receipt)).then(()=>alert("Receipt copied"));
@@ -406,7 +424,7 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
     setWaErr(""); setWaBusy(true);
     const copied=await copyReceiptImage();
     setWaBusy(false); setWaOpen(false);
-    const url=`https://wa.me/${num}?text=${encodeURIComponent(rcptText(receipt))}`;
+    const url=`https://wa.me/${num}?text=${encodeURIComponent(waText(receipt))}`;
     const w=window.open(url,"_blank");
     if(!w) window.location.href=url;            // some browsers block the new tab
     setTimeout(()=>alert(copied
