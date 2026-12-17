@@ -186,22 +186,20 @@ export function ReportsTab({user,bal,initialSection}){
   // ---------- derived values ----------
   const R=an?an.R:rangesFor(period,todayStr());
   const inR=(x,a,b)=>a&&x.date>=a&&x.date<=b;
-  const cur=an?an.cur:null, prev=an?an.prev:null, snap=an?an.snap:null, snapPrev=an?an.snapPrev:null;
+  const cur=an?an.cur:null, prev=an?an.prev:null, snap=an?an.snap:null;
   const nowM=todayStr().slice(0,7);
   const done=(an?an.monthly:[]).filter(r=>String(r.month).slice(0,7)<nowM).slice(-6); // complete months only, so a half month never looks like a dip
   const ser=f=>done.map(f);
   const margin=o=>o&&num(o.invoiced)>0?num(o.gross_profit)/num(o.invoiced)*100:0;
   const aov=o=>o&&num(o.orders)>0?num(o.invoiced)/num(o.orders):0;
   const liquidOf=s=>s?num(s.cash)+num(s.bank)+num(s.petty):0;
-  const liquid=liquidOf(snap), liquidPrev=liquidOf(snapPrev);
+  const liquid=liquidOf(snap);
   const stockCost=snap?num(snap.stock_cost):0, stockRetail=snap?num(snap.stock_retail):0;
   const SAFETY_FLOOR=(()=>{ try{ const v=localStorage.getItem("karu_safety_floor"); return v?Number(v):15000; }catch{ return 15000; } })();
 
   const fSales=data.sales.filter(s=>inR(s,R.from,R.to));
   const fExp=data.expenses.filter(e=>inR(e,R.from,R.to));
   const pExp=data.expenses.filter(e=>inR(e,R.pFrom,R.pTo));
-  const fLosses=(data.losses||[]).filter(l=>inR(l,R.from,R.to));
-  const owedSales=data.sales.filter(s=>num(s.balance_due)>0);
 
   // Largest expense category (goods transport is a cost of goods, so it is left out here)
   const catTotals=list=>{ const m={}; list.filter(e=>!isDirect(e.category)).forEach(e=>{m[e.category]=(m[e.category]||0)+num(e.amount);}); return m; };
@@ -235,13 +233,6 @@ export function ReportsTab({user,bal,initialSection}){
   const slowTypes=typeRows.filter(r=>r.status==="Slow"||r.status==="Slowing");
 
   // ---------- drill-downs ----------
-  const drillNet=()=>({title:"Net profit breakdown",color:num(cur.net_profit)>=0?"#4CAF50":"#E85B5B",total:num(cur.net_profit),rows:[
-    {label:"Sales (invoiced)",sub:"what was billed",amount:num(cur.invoiced)},
-    {label:"Less: cost of goods sold",sub:"cost of the items sold",amount:-(num(cur.cogs)-num(cur.direct))},
-    ...(num(cur.direct)>0?[{label:"Less: goods transport",sub:"hauling goods you bought",amount:-num(cur.direct)}]:[]),
-    {label:"Less: expenses",sub:`${fExp.filter(e=>!isDirect(e.category)).length} entries`,amount:-num(cur.expenses)},
-    ...(num(cur.losses)>0?[{label:"Less: losses",sub:`${fLosses.length} incidents`,amount:-num(cur.losses)}]:[])]});
-  const drillOwed=()=>({title:"Owed to us",color:"#E8A45B",total:num(snap.receivables),rows:owedSales.map(s=>({label:s.customer_name,sub:`${s.receipt_no} · paid ${fmtK(num(s.amount_paid))} of ${fmtK(num(s.total))}`,amount:num(s.balance_due)}))});
   const drillSales=()=>({title:"Sales (invoiced)",color:"#8899AA",total:num(cur.invoiced),rows:fSales.map(s=>({label:s.customer_name,sub:`${s.receipt_no} · ${s.date.slice(5)}`,amount:num(s.total)}))});
   const drillExpenses=()=>({title:"Expenses",color:"#E85B5B",total:num(cur.expenses),rows:fExp.filter(e=>!isDirect(e.category)).map(e=>({label:e.description||e.category,sub:`${e.category} · ${e.date.slice(5)} · ${e.recorded_by?.split(" ")[0]||""}`,amount:num(e.amount)}))});
 
@@ -277,11 +268,23 @@ export function ReportsTab({user,bal,initialSection}){
     const rows=[...an.monthly].reverse().slice(0,12);
     const fmtM=m=>{const [y,mo]=String(m).slice(0,7).split("-"); return ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][parseInt(mo)-1]+" "+y;};
     return <>
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
-        <Kpi label="Net profit" value={`${num(cur.net_profit)<0?"-":""}${fmtK(Math.abs(num(cur.net_profit)))}`} color={num(cur.net_profit)>=0?"#F5C000":"#E85B5B"} delta={prev?pctDelta(cur.net_profit,prev.net_profit):null} spark={ser(r=>num(r.net_profit))} onClick={()=>setDrill(drillNet())}/>
-        <Kpi label="Cash on hand" value={fmtK(liquid)} color="#4CAF50" delta={snapPrev?pctDelta(liquid,liquidPrev):null} sub={`Cash ${fmtK(num(snap.cash))} · Bank ${fmtK(num(snap.bank))}`}/>
-        <Kpi label="Owed by customers" value={fmtK(num(snap.receivables))} color="#E8A45B" sub={`${num(snap.open_balances)} open balance${num(snap.open_balances)===1?"":"s"}`} onClick={()=>setDrill(drillOwed())}/>
-        <Kpi label="Stock at cost" value={fmtK(stockCost)} color="#8899AA" sub={`Retail ${fmtK(stockRetail)}`}/>
+      {/* Month by month sits where the four summary cards were. Each of those repeated a
+          figure the table already carries, or one that is on the Home screen. */}
+      <div className="card" style={{marginBottom:10}}>
+        <div style={{fontSize:12,color:"#8A97A8",textTransform:"uppercase",letterSpacing:"0.06em",marginBottom:8}}>Month by month</div>
+        <div style={{overflowX:"auto"}}>
+          <table style={{width:"100%",borderCollapse:"collapse",fontSize:14,minWidth:360}}>
+            <thead><tr>{["Month","Sales","COGS","Expenses","Profit"].map(h=><th key={h} style={{textAlign:h==="Month"?"left":"right",padding:"4px 4px 8px",color:"#AEB9C7",fontWeight:600,borderBottom:"1px solid #1A2A4A",whiteSpace:"nowrap"}}>{h}</th>)}</tr></thead>
+            <tbody>{rows.map(r=>(
+              <tr key={r.month} style={{borderBottom:"1px solid #0F1A3A"}}>
+                <td style={{padding:"7px 4px",color:"#E8E2D4",whiteSpace:"nowrap"}}>{fmtM(r.month)}</td>
+                <td style={{textAlign:"right",padding:"7px 4px",color:"#4CAF50"}}>{fmt(r.invoiced)}</td>
+                <td style={{textAlign:"right",padding:"7px 4px",color:"#E8A45B"}}>{fmt(r.cogs)}</td>
+                <td style={{textAlign:"right",padding:"7px 4px",color:"#E85B5B"}}>{fmt(num(r.expenses)+num(r.losses))}</td>
+                <td style={{textAlign:"right",padding:"7px 4px",color:num(r.net_profit)>=0?"#F5C000":"#E85B5B",fontWeight:600}}>{num(r.net_profit)<0?"-":""}{fmt(Math.abs(num(r.net_profit)))}</td>
+              </tr>))}</tbody>
+          </table>
+        </div>
       </div>
       {(()=>{
         // Every entry in the ledger must sum to zero. Anything else is a bug, and it shows here
@@ -358,21 +361,6 @@ export function ReportsTab({user,bal,initialSection}){
         <Row label="Net profit" value={`${num(cur.net_profit)<0?"-":""}${fmtK(Math.abs(num(cur.net_profit)))}`} bold color={num(cur.net_profit)>=0?"#F5C000":"#E85B5B"}/>
         <Row label="Collected in cash" sub="money actually received for these sales" value={fmtK(num(cur.collected))} color="#4CAF50"/>
         <Row label="Still owed from these sales" sub="the gap between invoiced and collected" value={fmtK(num(cur.owed))} color="#E8A45B"/>
-      </More>
-      <More title="Month by month">
-        <div style={{overflowX:"auto"}}>
-          <table style={{width:"100%",borderCollapse:"collapse",fontSize:14,minWidth:360}}>
-            <thead><tr>{["Month","Sales","COGS","Expenses","Profit"].map(h=><th key={h} style={{textAlign:h==="Month"?"left":"right",padding:"4px 4px 8px",color:"#AEB9C7",fontWeight:600,borderBottom:"1px solid #1A2A4A",whiteSpace:"nowrap"}}>{h}</th>)}</tr></thead>
-            <tbody>{rows.map(r=>(
-              <tr key={r.month} style={{borderBottom:"1px solid #0F1A3A"}}>
-                <td style={{padding:"7px 4px",color:"#E8E2D4",whiteSpace:"nowrap"}}>{fmtM(r.month)}</td>
-                <td style={{textAlign:"right",padding:"7px 4px",color:"#4CAF50"}}>{fmt(r.invoiced)}</td>
-                <td style={{textAlign:"right",padding:"7px 4px",color:"#E8A45B"}}>{fmt(r.cogs)}</td>
-                <td style={{textAlign:"right",padding:"7px 4px",color:"#E85B5B"}}>{fmt(num(r.expenses)+num(r.losses))}</td>
-                <td style={{textAlign:"right",padding:"7px 4px",color:num(r.net_profit)>=0?"#F5C000":"#E85B5B",fontWeight:600}}>{num(r.net_profit)<0?"-":""}{fmt(Math.abs(num(r.net_profit)))}</td>
-              </tr>))}</tbody>
-          </table>
-        </div>
       </More>
       <More title="Growth projection">
         <div style={{fontSize:14,color:"#8A97A8",marginBottom:10}}>At {avgNet>=0?"+":""}{fmtK(avgNet)} a month</div>

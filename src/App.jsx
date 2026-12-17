@@ -55,15 +55,26 @@ export default function App() {
   const activeTab = tabs.some(t=>t[0]===tab)?tab:tabs[0][0];
   return (<><GS/>
     <div className="shell">
-      <div style={{padding:"11px 16px",position:"sticky",top:0,zIndex:40,background:"#050A1F",borderBottom:"1px solid #0A1128",textAlign:"center"}}>
-        <img src="/karu-logo-dark.png" alt="" style={{height:30,width:"auto",display:"block",margin:"0 auto 5px"}}/>
-        <div style={{fontSize:16,fontWeight:700,color:"#F5C000",letterSpacing:"0.15em",lineHeight:1.15}}>KARU FURNITURE</div>
-        <div style={{fontSize:9.5,fontWeight:600,color:"#8a7a52",letterSpacing:"0.22em",textTransform:"uppercase",marginTop:3}}>Quality, Affordable, Stylish</div>
-        <div style={{fontSize:11.5,color:"#6B7A8D",marginTop:4}}>{user.full_name.split(" ")[0]} · {ROLES[user.role].label}</div>
+      {/* The full header is the Home screen's own. Every other tab gives the space back to the
+          work. The menu still has to be reachable from all of them, so on those it stays as the
+          button alone, floating where it has always been rather than on a bar of its own. */}
+      {activeTab==="home"?(
+        <div style={{padding:"11px 16px",position:"sticky",top:0,zIndex:40,background:"#050A1F",borderBottom:"1px solid #0A1128",textAlign:"center"}}>
+          <img src="/karu-logo-dark.png" alt="" style={{height:30,width:"auto",display:"block",margin:"0 auto 5px"}}/>
+          <div style={{fontSize:16,fontWeight:700,color:"#F5C000",letterSpacing:"0.15em",lineHeight:1.15}}>KARU FURNITURE</div>
+          <div style={{fontSize:9.5,fontWeight:600,color:"#8a7a52",letterSpacing:"0.22em",textTransform:"uppercase",marginTop:3}}>Quality, Affordable, Stylish</div>
+          <div style={{fontSize:11.5,color:"#6B7A8D",marginTop:4}}>{user.full_name.split(" ")[0]} · {ROLES[user.role].label}</div>
+          <button onClick={()=>setPanel(true)} aria-label="Menu"
+            style={{position:"absolute",right:14,top:"50%",transform:"translateY(-50%)",background:"none",border:"1px solid #1A2A4A",borderRadius:6,color:"#F5C000",padding:"5px 10px",fontSize:16,cursor:"pointer",lineHeight:1}}>☰</button>
+        </div>
+      ):(
         <button onClick={()=>setPanel(true)} aria-label="Menu"
-          style={{position:"absolute",right:14,top:"50%",transform:"translateY(-50%)",background:"none",border:"1px solid #1A2A4A",borderRadius:6,color:"#F5C000",padding:"5px 10px",fontSize:16,cursor:"pointer",lineHeight:1}}>☰</button>
-      </div>
-      <div style={{padding:16}}>
+          style={{position:"fixed",right:12,top:10,zIndex:41,background:"rgba(5,10,31,0.86)",backdropFilter:"blur(6px)",
+            border:"1px solid #1A2A4A",borderRadius:8,color:"#F5C000",padding:"6px 11px",fontSize:16,cursor:"pointer",lineHeight:1}}>☰</button>
+      )}
+      {/* Clearance for the floating menu so the first row of a tab does not sit under it.
+          The header was about 100px tall; this is 44, so the tabs gain roughly 56. */}
+      <div style={{padding:16,paddingTop:activeTab==="home"?16:44}}>
         {activeTab==="home"&&<HomeTab user={user} tick={homeTick} onOwed={()=>saleRef.current&&saleRef.current.openOwed()} onSupplierOwed={f=>{setStockSection("orders");setOrderFilter(f||"unpaid");setTab("stock");}} goReports={sec=>{setReportsSection(sec);setTab("reports");}}/>}
         {activeTab==="stock"&&<StockTab key={`${stockSection||"stock"}:${orderFilter||""}`} user={user} onMoney={refreshBal} initialSection={stockSection} initialOrderFilter={orderFilter}/>}
         {activeTab==="ledger"&&<LedgerTab user={user} onMoney={refreshBal} bal={bal} onChange={refreshBal}/>}
