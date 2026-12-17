@@ -56,8 +56,9 @@ export default function App() {
   return (<><GS/>
     <div className="shell">
       <div style={{padding:"11px 16px",position:"sticky",top:0,zIndex:40,background:"#050A1F",borderBottom:"1px solid #0A1128",textAlign:"center"}}>
-        <div style={{fontSize:19,fontWeight:700,color:"#F5C000",letterSpacing:"0.14em",lineHeight:1.15}}>KARU</div>
-        <div style={{fontSize:10.5,fontWeight:600,color:"#8A97A8",letterSpacing:"0.34em",textTransform:"uppercase",marginTop:2}}>Furniture</div>
+        <img src="/karu-logo-dark.png" alt="" style={{height:30,width:"auto",display:"block",margin:"0 auto 5px"}}/>
+        <div style={{fontSize:16,fontWeight:700,color:"#F5C000",letterSpacing:"0.15em",lineHeight:1.15}}>KARU FURNITURE</div>
+        <div style={{fontSize:9.5,fontWeight:600,color:"#8a7a52",letterSpacing:"0.22em",textTransform:"uppercase",marginTop:3}}>Quality, Affordable, Stylish</div>
         <div style={{fontSize:11.5,color:"#6B7A8D",marginTop:4}}>{user.full_name.split(" ")[0]} · {ROLES[user.role].label}</div>
         <button onClick={()=>setPanel(true)} aria-label="Menu"
           style={{position:"absolute",right:14,top:"50%",transform:"translateY(-50%)",background:"none",border:"1px solid #1A2A4A",borderRadius:6,color:"#F5C000",padding:"5px 10px",fontSize:16,cursor:"pointer",lineHeight:1}}>☰</button>

@@ -1,5 +1,5 @@
-import { useState, useEffect, forwardRef, useImperativeHandle } from "react";
-import { BIZ, STAFF, bizPhones, can, defStaff, errMsg, fmtK, initials, lineSaved, parseMpesa, recordMoney, savedTotal, sb, stampCosts, todayStr, withinWindow } from "../lib";
+import { useState, useEffect, useRef, forwardRef, useImperativeHandle } from "react";
+import { BIZ, STAFF, bizPhones, can, defStaff, errMsg, fmtK, initials, lineSaved, niceDate, parseMpesa, recordMoney, savedTotal, sb, stampCosts, todayStr, withinWindow } from "../lib";
 import { ProductSearch } from "../screens/ProductSearch";
 
 export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
@@ -13,6 +13,7 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
   const [cashPart,setCashPart]=useState(""); const [mpesaPart,setMpesaPart]=useState("");
   const [notes,setNotes]=useState(""); const [err,setErr]=useState("");
   const [saving,setSaving]=useState(false); const [receipt,setReceipt]=useState(null); const [saved,setSaved]=useState(null);
+  const [waOpen,setWaOpen]=useState(false); const [waTo,setWaTo]=useState(""); const [waErr,setWaErr]=useState(""); const [waBusy,setWaBusy]=useState(false);
   const [payTrail,setPayTrail]=useState([]);
   useEffect(()=>{ (async()=>{
     if(receipt&&receipt.payment_type==="instalment"&&receipt.receipt_no){
@@ -238,50 +239,191 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
   };
 
   const rcptText=r=>{
-    const il=r.items.map(i=>`${i.name} x${i.qty}  KSh ${(Number(i.qty)*Number(i.price)).toLocaleString()}`+(lineSaved(i)>0?`\n   Quoted KSh ${(Number(i.qty)*Number(i.list_price)).toLocaleString()}, you save KSh ${lineSaved(i).toLocaleString()}`:"")).join("\n"); const sd=savedTotal(r.items);
-    return `${BIZ.name}\nReceipt ${r.receipt_no}\nDate: ${r.date} ${r.time_str}\nServed by: ${initials(r.served_by)}\n\nCustomer: ${r.customer_name}${r.customer_phone?"\nPhone: "+r.customer_phone:""}\n\n${il}${sd>0?`\n\nYou saved: KSh ${sd.toLocaleString()}`:""}\n\nTOTAL: KSh ${r.total.toLocaleString()}${r.payment_type==="instalment"?`\nPaid: KSh ${Number(r.amount_paid).toLocaleString()}\nBalance: KSh ${Number(r.balance_due).toLocaleString()}`:""}\nPayment: ${r.payment_method}${r.mpesa_code?"\nCode: "+r.mpesa_code:""}${r.notes?"\nNote: "+r.notes:""}\n\nThank you for shopping with us\n${BIZ.address}\n${bizPhones()}`;
+    const many=(r.items||[]).length>1;
+    const il=(r.items||[]).map((i,n)=>
+      `${many?(n+1)+". ":""}${i.name}\n   ${Number(i.qty)} x ${Number(i.price).toLocaleString()}`
+      +(lineSaved(i)>0?` (was ${Number(i.list_price).toLocaleString()})`:"")
+      +`   ${(Number(i.qty)*Number(i.price)).toLocaleString()}`).join("\n");
+    const sd=savedTotal(r.items||[]);
+    return [
+      BIZ.name, BIZ.tagline, "",
+      `Receipt ${r.receipt_no}`,
+      `${niceDate(r.date)}${r.time_str?", "+r.time_str:""}`, "",
+      `Sold to: ${r.customer_name}`,
+      ...(r.customer_phone?[r.customer_phone]:[]), "",
+      il, "",
+      ...(sd>0?[`Subtotal: ${(Number(r.total)+sd).toLocaleString()}`,`Discount: -${sd.toLocaleString()}`]:[]),
+      `TOTAL: KSh ${Number(r.total).toLocaleString()}`,
+      `Paid by: ${r.payment_method}${r.mpesa_code?" "+r.mpesa_code:""}`,
+      ...(r.payment_type==="instalment"
+          ?["",`BALANCE DUE: KSh ${Number(r.balance_due).toLocaleString()}`]:[]),
+      ...(r.notes?[`Note: ${r.notes}`]:[]), "",
+      `Served by ${initials(r.served_by)}. Thank you for your business.`,
+      BIZ.address, bizPhones(),
+    ].join("\n");
   };
   const copyText=()=>navigator.clipboard.writeText(rcptText(receipt)).then(()=>alert("Receipt copied"));
 
+  // The shared image. This has to look like the receipt on screen, so the measurements here
+  // mirror the .rcpt rules in styles.jsx. Change one, change the other.
+  const logoRef=useRef(null);
+  useEffect(()=>{ const im=new Image(); im.onload=()=>{logoRef.current=im;}; im.src="/karu-logo.png"; },[]);
+
   const makeReceiptCanvas=()=>{
-    const r=receipt; const S=2;
-    const c=document.createElement("canvas"); const W=380*S; const lines=r.items.length; const nd=r.items.filter(i=>lineSaved(i)>0).length; const H=(430+lines*30+nd*18+(nd?30:0)+(r.payment_type==="instalment"?50:0)+(r.notes?24:0))*S;
-    c.width=W; c.height=H; const x=c.getContext("2d"); x.scale(S,S);
-    x.fillStyle="#fff"; x.fillRect(0,0,380,H/S);
-    x.fillStyle="#111"; x.textAlign="center"; x.font="bold 22px Arial"; x.fillText(BIZ.name,190,34);
-    x.fillStyle="#555"; x.font="12px Arial"; x.fillText(BIZ.address,190,52); x.fillText(bizPhones(),190,68);
-    const dash=y=>{x.strokeStyle="#999";x.setLineDash([3,3]);x.beginPath();x.moveTo(18,y);x.lineTo(362,y);x.stroke();x.setLineDash([]);};
-    dash(82); let y=104; x.font="14px Arial";
-    const row=(l,v)=>{x.textAlign="left";x.fillStyle="#555";x.fillText(l,18,y);x.textAlign="right";x.fillStyle="#111";x.font="bold 14px Arial";x.fillText(v,362,y);x.font="14px Arial";y+=22;};
-    row("Receipt",r.receipt_no); row("Date",r.date+"  "+r.time_str); row("Served by",initials(r.served_by)); row("Customer",r.customer_name); if(r.customer_phone) row("Phone",r.customer_phone);
-    y+=4; dash(y); y+=22;
-    r.items.forEach(i=>{ x.textAlign="left";x.fillStyle="#111";x.font="14px Arial";x.fillText(`${i.name}  x${i.qty}`,18,y); x.textAlign="right";x.font="bold 14px Arial";x.fillText("KSh "+(Number(i.qty)*Number(i.price)).toLocaleString(),362,y); y+=26; if(lineSaved(i)>0){ x.textAlign="left";x.fillStyle="#777";x.font="12px Arial";x.fillText(`Quoted KSh ${(Number(i.qty)*Number(i.list_price)).toLocaleString()}  ·  you save KSh ${lineSaved(i).toLocaleString()}`,18,y-6); y+=12; } });
-    const sd=savedTotal(r.items);
-    if(sd>0){ y+=2; x.textAlign="left";x.fillStyle="#1B7F3B";x.font="bold 14px Arial";x.fillText("You saved",18,y); x.textAlign="right";x.fillText("KSh "+sd.toLocaleString(),362,y); y+=22; x.fillStyle="#111"; }
-    y+=2; dash(y); y+=28;
-    x.textAlign="left";x.fillStyle="#111";x.font="bold 20px Arial";x.fillText("TOTAL",18,y); x.textAlign="right";x.fillText("KSh "+r.total.toLocaleString(),362,y); y+=26;
-    if(r.payment_type==="instalment"){ x.font="14px Arial"; row("Paid","KSh "+Number(r.amount_paid).toLocaleString()); row("Balance","KSh "+Number(r.balance_due).toLocaleString()); }
-    x.font="14px Arial"; row("Payment",r.payment_method+(r.mpesa_code?"  "+r.mpesa_code:"")); if(r.notes) row("Note",r.notes);
-    y+=6; dash(y); y+=22;
-    x.textAlign="center";x.fillStyle="#555";x.font="12px Arial";x.fillText("Thank you for shopping with us",190,y); x.fillText("karufurniture.netlify.app",190,y+18);
+    const r=receipt, S=2, W=376, PAD=18;
+    const items=r.items||[], many=items.length>1;
+    const sd=savedTotal(items), cr=Number(r.credit_applied||0);
+    const instal=r.payment_type==="instalment";
+    const trail=instal?payTrail:[];
+    const H = 150 + (logoRef.current?62:0) + 54 + 46
+            + items.length*44 + (sd?42:0) + (cr?20:0) + 60 + 34
+            + (r.notes?20:0) + (instal?64:0) + (trail.length?(34+trail.length*19+24):0)
+            + (Number(r.store_credit_note)>0?52:0) + 52;
+    const c=document.createElement("canvas");
+    c.width=W*S; c.height=H*S;
+    const x=c.getContext("2d"); x.scale(S,S);
+    x.fillStyle="#fff"; x.fillRect(0,0,W,H);
+    const F=(w,s)=>{ x.font=`${w} ${s}px 'DM Sans', Arial, sans-serif`; };
+    const money=n=>Number(n||0).toLocaleString();
+    const rule=(y,col="#e6e6e6",wd=1)=>{ x.strokeStyle=col; x.lineWidth=wd; x.beginPath(); x.moveTo(PAD,y); x.lineTo(W-PAD,y); x.stroke(); };
+    const L_=(t,xx,yy,col,w,s)=>{ x.textAlign="left"; x.fillStyle=col; F(w,s); x.fillText(t,xx,yy); };
+    const R_=(t,xx,yy,col,w,s)=>{ x.textAlign="right"; x.fillStyle=col; F(w,s); x.fillText(t,xx,yy); };
+    const C_=(t,yy,col,w,s)=>{ x.textAlign="center"; x.fillStyle=col; F(w,s); x.fillText(t,W/2,yy); };
+
+    let y=22;
+    if(logoRef.current){
+      const g=logoRef.current, h=54, w=g.width*h/g.height;
+      x.drawImage(g,(W-w)/2,y,w,h); y+=h+9;
+    }
+    y+=16; C_(BIZ.name,y,"#111","700",19);
+    if(BIZ.tagline){ y+=15; C_(BIZ.tagline.toUpperCase(),y,"#8a6d0b","600",10.5); }
+    y+=16; C_(BIZ.address,y,"#666","400",11.5);
+    y+=15; C_(bizPhones(),y,"#666","400",11.5);
+    y+=13; rule(y,"#111",2); y+=19;
+
+    L_("Receipt",PAD,y,"#666","400",12); R_("Date",W-PAD,y,"#666","400",12); y+=16;
+    L_(r.receipt_no,PAD,y,"#111","600",13.5);
+    R_(niceDate(r.date)+(r.time_str?", "+r.time_str:""),W-PAD,y,"#111","600",13.5); y+=24;
+
+    L_("Sold to",PAD,y,"#666","400",12); y+=18;
+    L_(r.customer_name||"",PAD,y,"#111","700",16);
+    if(r.customer_phone){ y+=15; L_(r.customer_phone,PAD,y,"#666","400",12.5); }
+    y+=14; rule(y); y+=0;
+
+    items.forEach((i,idx)=>{
+      y+=20;
+      let left=PAD;
+      if(many){ L_(`${idx+1}.`,PAD,y,"#999","600",12.5); left=PAD+22; }
+      L_(String(i.name||""),left,y,"#111","600",14);
+      R_(money(Number(i.qty)*Number(i.price)),W-PAD,y,"#111","600",14);
+      y+=15;
+      let sub=`${Number(i.qty)} × ${money(i.price)}`;
+      L_(sub,left,y,"#666","400",12);
+      if(lineSaved(i)>0){
+        const was=money(i.list_price);
+        F("400",12); const wSub=x.measureText(sub).width;
+        L_(was,left+wSub+8,y,"#999","400",12);
+        const wWas=x.measureText(was).width;
+        x.strokeStyle="#999"; x.lineWidth=1; x.beginPath();
+        x.moveTo(left+wSub+8,y-4); x.lineTo(left+wSub+8+wWas,y-4); x.stroke();
+      }
+      y+=9; rule(y);
+    });
+
+    y+=4;
+    if(sd){ y+=14; L_("Subtotal",PAD,y,"#555","400",13); R_(money(Number(r.total)+sd),W-PAD,y,"#555","400",13);
+            y+=17; L_("Discount",PAD,y,"#1B7F3B","600",13); R_("− "+money(sd),W-PAD,y,"#1B7F3B","600",13); }
+    if(cr){ y+=17; L_("Store credit used",PAD,y,"#555","400",13); R_("− "+money(cr),W-PAD,y,"#555","400",13); }
+
+    y+=14; rule(y,"#111",2); y+=24;
+    L_("TOTAL",PAD,y,"#111","700",13);
+    R_("KSh "+money(r.total),W-PAD,y,"#111","700",23);
+
+    y+=16; rule(y); y+=18;
+    L_("Paid by",PAD,y,"#555","400",12.5);
+    R_(r.payment_method+(r.mpesa_code?" · "+r.mpesa_code:""),W-PAD,y,"#111","600",12.5);
+    if(r.notes){ y+=18; L_("Note",PAD,y,"#555","400",12.5); R_(String(r.notes).slice(0,34),W-PAD,y,"#111","600",12.5); }
+
+    if(instal){
+      y+=16;
+      x.fillStyle="#FFF7ED"; x.strokeStyle="#B45309"; x.lineWidth=2;
+      const bx=PAD, bw=W-PAD*2, bh=42;
+      if(x.roundRect){ x.beginPath(); x.roundRect(bx,y,bw,bh,8); x.fill(); x.stroke(); }
+      else { x.fillRect(bx,y,bw,bh); x.strokeRect(bx,y,bw,bh); }
+      L_("BALANCE DUE",bx+13,y+26,"#B45309","700",12);
+      R_("KSh "+money(r.balance_due),bx+bw-13,y+27,"#B45309","700",20);
+      y+=bh;
+      if(trail.length){
+        y+=16; rule(y); y+=16;
+        L_("PAYMENTS RECEIVED",PAD,y,"#666","700",11);
+        trail.forEach(p=>{ y+=18; L_(`${niceDate(p.date)} · ${p.payment_method}`,PAD,y,"#444","400",12.5);
+                           R_(money(p.amount),W-PAD,y,"#444","400",12.5); });
+        y+=7; rule(y); y+=16;
+        L_("Paid so far",PAD,y,"#111","700",12.5);
+        R_(money(trail.reduce((s,p)=>s+Number(p.amount),0)),W-PAD,y,"#111","700",12.5);
+      }
+    }
+
+    if(Number(r.store_credit_note)>0){
+      y+=16; x.fillStyle="#F0FAF1"; x.strokeStyle="#BBE3C0"; x.lineWidth=1;
+      const bh=36;
+      if(x.roundRect){ x.beginPath(); x.roundRect(PAD,y,W-PAD*2,bh,8); x.fill(); x.stroke(); }
+      else { x.fillRect(PAD,y,W-PAD*2,bh); x.strokeRect(PAD,y,W-PAD*2,bh); }
+      C_("Store credit KSh "+money(r.store_credit_note)+" for a future purchase",y+22,"#1a6b2a","400",12);
+      y+=bh;
+    }
+
+    y+=18; rule(y); y+=18;
+    C_(`Served by ${initials(r.served_by)} · Thank you for your business`,y,"#777","400",11.5);
+    y+=16; C_(BIZ.site||"karufurniture.netlify.app",y,"#777","400",11.5);
     return c;
   };
   const downloadJPEG=()=>{ const c=makeReceiptCanvas(); const a=document.createElement("a"); a.download=`KARU-${receipt.receipt_no}.jpg`; a.href=c.toDataURL("image/jpeg",0.95); a.click(); };
+  // WhatsApp takes a number in the link but will not take a picture, and the share sheet takes
+  // a picture but will not take a number. So: copy the image first, then open the chat with the
+  // words already in it, and the picture goes in with a paste.
+  const waNumber=raw=>{
+    const d=String(raw||"").replace(/\D/g,"");
+    if(!d) return null;
+    if(d.startsWith("254")&&d.length===12) return d;
+    if(d.startsWith("0")&&d.length===10)   return "254"+d.slice(1);
+    if(d.length===9&&/^[17]/.test(d))      return "254"+d;
+    if(d[0]!=="0"&&d.length>=11&&d.length<=15) return d;   // already international
+    return null;                                           // a local number with a digit too many
+  };
+  const receiptPng=()=>new Promise(res=>makeReceiptCanvas().toBlob(res,"image/png"));
+  const copyReceiptImage=async()=>{
+    if(!navigator.clipboard||!window.ClipboardItem) return false;
+    // Safari wants the promise, Chrome is happy with either.
+    try{ await navigator.clipboard.write([new window.ClipboardItem({"image/png":receiptPng()})]); return true; }
+    catch{}
+    try{ await navigator.clipboard.write([new window.ClipboardItem({"image/png":await receiptPng()})]); return true; }
+    catch{ return false; }
+  };
+  const sendWhatsApp=async()=>{
+    const num=waNumber(waTo);
+    if(!num){ setWaErr("That does not look like a phone number. Try 0712345678."); return; }
+    setWaErr(""); setWaBusy(true);
+    const copied=await copyReceiptImage();
+    setWaBusy(false); setWaOpen(false);
+    const url=`https://wa.me/${num}?text=${encodeURIComponent(rcptText(receipt))}`;
+    const w=window.open(url,"_blank");
+    if(!w) window.location.href=url;            // some browsers block the new tab
+    setTimeout(()=>alert(copied
+      ? "Receipt copied. In WhatsApp, long press the message box and paste to send the picture."
+      : "This phone would not let the app copy the picture. The words are in WhatsApp; use Save image and attach it."),400);
+  };
   const shareReceipt=async()=>{
     const r=receipt;
-    const c=makeReceiptCanvas();
-    // Try native share with the image file (opens WhatsApp, Messages, etc.)
     try{
-      const blob=await new Promise(res=>c.toBlob(res,"image/jpeg",0.95));
+      const blob=await new Promise(res=>makeReceiptCanvas().toBlob(res,"image/jpeg",0.95));
       const file=new File([blob],`KARU-${r.receipt_no}.jpg`,{type:"image/jpeg"});
       if(navigator.canShare&&navigator.canShare({files:[file]})){
-        await navigator.share({files:[file],title:`Receipt ${r.receipt_no}`,text:`KARU Furniture receipt for ${r.customer_name}`});
+        await navigator.share({files:[file],title:`Receipt ${r.receipt_no}`,text:`${BIZ.name} receipt for ${r.customer_name}`});
         return;
       }
-      // Fallback: share text if file share unsupported
       if(navigator.share){ await navigator.share({title:`Receipt ${r.receipt_no}`,text:rcptText(r)}); return; }
     }catch(e){ if(e&&e.name==="AbortError") return; }
-    // Last resort: WhatsApp text link
     window.open("https://wa.me/?text="+encodeURIComponent(rcptText(r)),"_blank");
   };
 
@@ -342,38 +484,82 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
   if(receipt) return (
     <div className="sale-layer">
       <div className="rcpt">
-        <div className="rcpt-hd"><div className="rcpt-logo">{BIZ.name}</div><div className="rcpt-sub">{BIZ.address}</div><div className="rcpt-sub">{bizPhones()}</div></div>
-        <div className="rcpt-row"><span className="l">Receipt</span><span className="v">{receipt.receipt_no}</span></div>
-        <div className="rcpt-row"><span className="l">Date</span><span className="v">{receipt.date} {receipt.time_str}</span></div>
-        <div className="rcpt-row"><span className="l">Served by</span><span className="v">{initials(receipt.served_by)}</span></div>
-        <div className="rcpt-row"><span className="l">Customer</span><span className="v">{receipt.customer_name}</span></div>
-        {receipt.customer_phone&&<div className="rcpt-row"><span className="l">Phone</span><span className="v">{receipt.customer_phone}</span></div>}
-        <div className="rcpt-items">{receipt.items.map((i,idx)=><div key={idx} className="rcpt-it"><span className="n">{i.name} <span style={{color:"#555"}}>x{i.qty}</span></span><span style={{fontWeight:600}}>{lineSaved(i)>0&&<span style={{textDecoration:"line-through",color:"#888",fontWeight:400,fontSize:12,marginRight:6}}>KSh {(Number(i.qty)*Number(i.list_price)).toLocaleString()}</span>}KSh {(Number(i.qty)*Number(i.price)).toLocaleString()}</span></div>)}</div>
-        {savedTotal(receipt.items)>0&&<div className="rcpt-row"><span className="l" style={{color:"#1B7F3B",fontWeight:600}}>You saved</span><span className="v" style={{color:"#1B7F3B",fontWeight:700}}>KSh {savedTotal(receipt.items).toLocaleString()}</span></div>}
-        <div className="rcpt-tot"><span>TOTAL</span><span>KSh {receipt.total.toLocaleString()}</span></div>{Number(receipt.credit_applied)>0&&<div className="rcpt-row"><span className="l">Store credit used</span><span className="v">- KSh {Number(receipt.credit_applied).toLocaleString()}</span></div>}
-        {receipt.payment_type==="instalment"&&<><div className="rcpt-row"><span className="l">Paid</span><span className="v">KSh {Number(receipt.amount_paid).toLocaleString()}</span></div><div className="rcpt-row"><span className="l">Balance</span><span className="v" style={{color:"#B45309"}}>KSh {Number(receipt.balance_due).toLocaleString()}</span></div></>}
-        {receipt.payment_type==="instalment"&&payTrail.length>0&&(
-          <div style={{margin:"8px 0",padding:"8px 0",borderTop:"1px dashed #999",borderBottom:"1px dashed #999"}}>
-            <div style={{fontSize:13,color:"#555",marginBottom:4,fontWeight:600}}>PAYMENT HISTORY</div>
-            {payTrail.map((p,i)=>(
-              <div key={i} className="rcpt-row"><span className="l">{p.date?.slice(5)} · {p.payment_method}</span><span className="v">KSh {Number(p.amount).toLocaleString()}</span></div>
-            ))}
-            {Number(receipt.price_adjustment)!==0&&receipt.price_adjustment!=null&&<div className="rcpt-row"><span className="l">Price adjustment</span><span className="v">{Number(receipt.price_adjustment)>0?"+":""}KSh {Number(receipt.price_adjustment).toLocaleString()}</span></div>}
-            <div className="rcpt-row" style={{fontWeight:700}}><span className="l">Total paid</span><span className="v">KSh {payTrail.reduce((s,p)=>s+Number(p.amount),0).toLocaleString()}</span></div>
+        <div className="rcpt-hd">
+          <img className="rcpt-mark" src="/karu-logo.png" alt=""/>
+          <div className="rcpt-logo">{BIZ.name}</div>
+          <div className="rcpt-tag">{BIZ.tagline}</div>
+          <div className="rcpt-sub">{BIZ.address}<br/>{bizPhones()}</div>
+        </div>
+        <div className="rcpt-meta">
+          <div>Receipt<b>{receipt.receipt_no}</b></div>
+          <div style={{textAlign:"right"}}>Date<b>{niceDate(receipt.date)}{receipt.time_str?", "+receipt.time_str:""}</b></div>
+        </div>
+        <div className="rcpt-for">Sold to</div>
+        <div className="rcpt-cust">{receipt.customer_name}{receipt.customer_phone&&<span>{receipt.customer_phone}</span>}</div>
+        <div className="rcpt-items">
+          {receipt.items.map((i,idx)=>(
+            <div key={idx} className="rcpt-it">
+              <div className="rcpt-ix">
+                {receipt.items.length>1&&<div className="rcpt-no">{idx+1}.</div>}
+                <div>
+                  <div className="rcpt-n">{i.name}</div>
+                  <div className="rcpt-q">{Number(i.qty)} &times; {Number(i.price).toLocaleString()}
+                    {lineSaved(i)>0&&<s>{Number(i.list_price).toLocaleString()}</s>}</div>
+                </div>
+              </div>
+              <div className="rcpt-amt">{(Number(i.qty)*Number(i.price)).toLocaleString()}</div>
+            </div>))}
+        </div>
+        {savedTotal(receipt.items)>0&&<>
+          <div className="rcpt-sum"><span>Subtotal</span><span>{(Number(receipt.total)+savedTotal(receipt.items)).toLocaleString()}</span></div>
+          <div className="rcpt-sum disc"><span>Discount</span><span>&minus; {savedTotal(receipt.items).toLocaleString()}</span></div>
+        </>}
+        {Number(receipt.credit_applied)>0&&<div className="rcpt-sum"><span>Store credit used</span><span>&minus; {Number(receipt.credit_applied).toLocaleString()}</span></div>}
+        <div className="rcpt-tot"><span className="k">TOTAL</span><span className="v">KSh {Number(receipt.total).toLocaleString()}</span></div>
+        <div className="rcpt-pay"><span>Paid by</span><b>{receipt.payment_method}{receipt.mpesa_code?" · "+receipt.mpesa_code:""}
+          {receipt.payment_method==="Split"?` · ${Number(receipt.cash_part).toLocaleString()} cash / ${Number(receipt.mpesa_part).toLocaleString()} M-Pesa`:""}</b></div>
+        {receipt.notes&&<div className="rcpt-pay"><span>Note</span><b>{receipt.notes}</b></div>}
+        {receipt.payment_type==="instalment"&&<>
+          <div className="rcpt-due"><span className="k">BALANCE DUE</span><span className="v">KSh {Number(receipt.balance_due).toLocaleString()}</span></div>
+          {payTrail.length>0&&(
+            <div className="rcpt-hist"><h4>PAYMENTS RECEIVED</h4>
+              {payTrail.map((p,i)=>(
+                <div key={i} className="rcpt-hl"><span>{niceDate(p.date)} · {p.payment_method}</span><span>{Number(p.amount).toLocaleString()}</span></div>))}
+              {Number(receipt.price_adjustment)!==0&&receipt.price_adjustment!=null&&
+                <div className="rcpt-hl"><span>Price adjustment</span><span>{Number(receipt.price_adjustment)>0?"+":""}{Number(receipt.price_adjustment).toLocaleString()}</span></div>}
+              <div className="rcpt-hl" style={{fontWeight:700,color:"#111",borderTop:"1px solid #e6e6e6",marginTop:4,paddingTop:5}}>
+                <span>Paid so far</span><span>{payTrail.reduce((s,p)=>s+Number(p.amount),0).toLocaleString()}</span></div>
+            </div>)}
+        </>}
+        {Number(receipt.store_credit_note)>0&&<div className="rcpt-note">Store credit: KSh {Number(receipt.store_credit_note).toLocaleString()} &mdash; redeemable on a future purchase. Payments made are not refundable.</div>}
+        <div className="rcpt-ft">Served by {initials(receipt.served_by)} &middot; Thank you for your business<br/>{BIZ.site||"karufurniture.netlify.app"}</div>
+      </div>
+      {waOpen?(
+        <div className="np" style={{background:"#0A1128",border:"1px solid #1A2A4A",borderRadius:9,padding:12,marginBottom:8}}>
+          <div style={{fontSize:13,color:"#8A97A8",marginBottom:8,lineHeight:1.45}}>
+            The number does not need to be saved on this phone. The picture is copied first, then
+            WhatsApp opens with the words ready. Long press the box and paste to send it.
           </div>
-        )}
-        <div className="rcpt-row"><span className="l">Payment</span><span className="v">{receipt.payment_method}{receipt.mpesa_code?" · "+receipt.mpesa_code:""}</span></div>{receipt.payment_method==="Split"&&<div className="rcpt-row"><span className="l">Cash / M-Pesa</span><span className="v">KSh {Number(receipt.cash_part).toLocaleString()} / KSh {Number(receipt.mpesa_part).toLocaleString()}</span></div>}
-        {receipt.notes&&<div className="rcpt-row"><span className="l">Note</span><span className="v">{receipt.notes}</span></div>}
-        {Number(receipt.store_credit_note)>0&&<div style={{background:"rgba(76,175,80,0.1)",border:"1px dashed rgba(76,175,80,0.4)",borderRadius:6,padding:"8px 10px",margin:"10px 0",fontSize:14,color:"#1a7a2e",textAlign:"center"}}>Store credit: KSh {Number(receipt.store_credit_note).toLocaleString()} — redeemable on a future purchase. Payments made are not refundable.</div>}
-        <div className="rcpt-ft">Thank you for shopping with us<br/>karufurniture.netlify.app</div>
+          <div className="field" style={{marginBottom:8}}><label>WhatsApp number</label>
+            <input type="tel" inputMode="tel" autoFocus value={waTo}
+              onChange={e=>{setWaTo(e.target.value);setWaErr("");}} placeholder="0712 345 678"/></div>
+          {waErr&&<div style={{color:"#E85B5B",fontSize:13,marginBottom:8}}>{waErr}</div>}
+          <div style={{display:"flex",gap:8}}>
+            <button className="btn-y" onClick={sendWhatsApp} disabled={waBusy} style={{flex:1,fontSize:15}}>{waBusy?"Copying...":"Open WhatsApp"}</button>
+            <button className="btn-g" onClick={()=>{setWaOpen(false);setWaErr("");}} style={{fontSize:15}}>Cancel</button>
+          </div>
+        </div>
+      ):(
+        <button className="btn-y np" onClick={()=>{setWaTo(receipt.customer_phone||"");setWaErr("");setWaOpen(true);}}
+          style={{width:"100%",fontSize:16,padding:13,marginBottom:8}}>Send on WhatsApp</button>
+      )}
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:6,marginBottom:8}} className="np">
+        <button className="btn-g" onClick={shareReceipt} style={{fontSize:13.5}}>Share</button>
+        <button className="btn-g" onClick={copyText} style={{fontSize:13.5}}>Copy text</button>
+        <button className="btn-g" onClick={downloadJPEG} style={{fontSize:13.5}}>Save image</button>
+        <button className="btn-g" onClick={()=>window.print()} style={{fontSize:13.5}}>Print</button>
       </div>
-      <button className="btn-y np" onClick={shareReceipt} style={{width:"100%",fontSize:16,padding:13,marginBottom:8}}>Share Receipt</button>
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:8}} className="np">
-        <button className="btn-g" onClick={copyText} style={{fontSize:14}}>Copy text</button>
-        <button className="btn-g" onClick={downloadJPEG} style={{fontSize:14}}>Save image</button>
-        <button className="btn-g" onClick={()=>window.print()} style={{fontSize:14}}>Print</button>
-      </div>
-      <button className="btn-g np" onClick={()=>setReceipt(null)} style={{width:"100%",fontSize:15}}>Done</button>
+      <button className="btn-g np" onClick={()=>{setReceipt(null);setWaOpen(false);}} style={{width:"100%",fontSize:15}}>Done</button>
     </div>
   );
 

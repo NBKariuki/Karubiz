@@ -24,11 +24,12 @@ export const loadTeam = async (user) => {
   }
 };
 // Business identity — defaults; overridden at app start from karu_settings
-export const BIZ = { name:"KARU FURNITURE", address:"Off Kihara-Gachie-Karura Rd, Nairobi", phone1:"0720 772 866", phone2:"0792 933 413" };
+export const BIZ = { name:"KARU FURNITURE", tagline:"Quality, Affordable, Stylish", site:"karufurniture.netlify.app",
+  address:"Off Kihara-Gachie-Karura Rd, Nairobi", phone1:"0720 772 866", phone2:"0792 933 413" };
 export const loadBiz = async () => {
   try{
     const r = await fetch(`${SB_URL}/rest/v1/karu_settings?id=eq.business&select=*`, {headers:H});
-    if(r.ok){ const rows=await r.json(); if(rows&&rows[0]){ const s=rows[0]; BIZ.name=s.name||BIZ.name; BIZ.address=s.address||BIZ.address; BIZ.phone1=s.phone1||BIZ.phone1; BIZ.phone2=s.phone2!=null?s.phone2:BIZ.phone2; } }
+    if(r.ok){ const rows=await r.json(); if(rows&&rows[0]){ const s=rows[0]; BIZ.name=s.name||BIZ.name; BIZ.address=s.address||BIZ.address; BIZ.phone1=s.phone1||BIZ.phone1; BIZ.phone2=s.phone2!=null?s.phone2:BIZ.phone2; BIZ.tagline=s.tagline||BIZ.tagline; BIZ.site=s.site||BIZ.site; } }
   }catch(e){ /* keep defaults */ }
 };
 export const bizPhones = () => [BIZ.phone1,BIZ.phone2].filter(Boolean).join(" · ");
@@ -180,6 +181,13 @@ export const stampCosts = (items,stockRows) => { const pool={}; const all=makeAv
   (stockRows||[]).forEach(s=>{ const avail=s.qty_in-s.qty_sold-(s.qty_adjusted||0); if(avail>0){ const k=String(s.name||"").toLowerCase(); (pool[k]=pool[k]||[]).push({avail,cost:Number(s.unit_cost)||0,date:s.date_in}); } });
   Object.values(pool).forEach(a=>a.sort((x,y)=>new Date(x.date)-new Date(y.date)));
   return items.map(it=>{ const q=Number(it.qty||1); let left=q, tot=0; for(const b of (pool[String(it.name||"").toLowerCase()]||[])){ if(left<=0)break; const t=Math.min(left,b.avail); tot+=t*b.cost; b.avail-=t; left-=t; } if(left>0) tot+=left*all(it.name); return (q>0&&tot>0)?{...it,cost:Math.round(tot/q*10000)/10000}:it; }); };
+// "16 Dec 2026" from an ISO date, for anything a customer reads.
+export const niceDate = d => {
+  if(!d) return "";
+  const [y,m,day]=String(d).slice(0,10).split("-");
+  const M=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][Number(m)-1];
+  return M?`${Number(day)} ${M} ${y}`:String(d);
+};
 export const todayStr = () => new Date().toISOString().split("T")[0];
 export const initials = n => (n||"").split(" ").map(w=>w[0]||"").join("").toUpperCase();
 export const EDIT_WINDOW_MS = 24*60*60*1000;

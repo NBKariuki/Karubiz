@@ -96,18 +96,44 @@ export const GS = () => (
     .lg-in{width:100%;background:#12203C;border:1px solid #2E4472;border-radius:8px;padding:11px 13px;color:#FFFFFF;font-size:14px;margin-bottom:8px;font-family:'DM Sans',sans-serif}
     .staff-btn{background:#0A1128;border:2px solid #1A2A4A;border-radius:12px;padding:22px 12px;color:#FFFFFF;font-size:17px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif;transition:all 0.15s}
     .staff-btn:hover{border-color:#F5C000;color:#F5C000}
-    .rcpt{background:#fff;color:#111;border-radius:8px;padding:18px 16px;max-width:340px;margin:0 auto 14px;font-family:'DM Sans',sans-serif;font-size:14px;line-height:1.5}
-    .rcpt-hd{text-align:center;padding-bottom:10px;border-bottom:1px dashed #999;margin-bottom:10px}
-    .rcpt-logo{font-size:20px;font-weight:700;letter-spacing:0.1em}
-    .rcpt-sub{font-size:12px;color:#555;margin-top:2px}
-    .rcpt-row{display:flex;justify-content:space-between;padding:3px 0;font-size:14px}
-    .rcpt-row .l{color:#555} .rcpt-row .v{font-weight:600}
-    .rcpt-items{border-top:1px dashed #999;border-bottom:1px dashed #999;padding:8px 0;margin:8px 0}
-    .rcpt-it{display:flex;justify-content:space-between;padding:4px 0;font-size:14px}
-    .rcpt-it .n{flex:1;padding-right:8px}
-    .rcpt-tot{display:flex;justify-content:space-between;font-size:18px;font-weight:700;padding:8px 0}
-    .rcpt-ft{text-align:center;font-size:12px;color:#555;margin-top:10px;padding-top:10px;border-top:1px dashed #999;line-height:1.6}
-    @media print{.nav,.np,.strip{display:none!important} body{background:#fff} .rcpt{max-width:80mm;border-radius:0;padding:4mm;font-size:13px} .rcpt-logo{font-size:18px}} body.printing-statement *{visibility:hidden} body.printing-statement #karu-statement,body.printing-statement #karu-statement *{visibility:visible} body.printing-statement #karu-statement{position:absolute;left:0;top:0;width:100%}
+    /* The receipt. Three things render it: this, the canvas in SaleTab that produces the
+       shared image, and rcptText for plain text. Change one and change all three. */
+    .rcpt{background:#fff;color:#111;border-radius:10px;padding:20px 18px;max-width:340px;margin:0 auto 14px;font-family:'DM Sans',sans-serif;font-size:14px;line-height:1.45}
+    .rcpt-hd{text-align:center;padding-bottom:12px;margin-bottom:12px;border-bottom:2px solid #111}
+    .rcpt-mark{display:block;margin:0 auto 7px;height:54px;width:auto}
+    .rcpt-logo{font-size:19px;font-weight:700;letter-spacing:0.16em}
+    .rcpt-tag{font-size:11px;color:#8a6d0b;letter-spacing:0.13em;text-transform:uppercase;margin-top:4px;font-weight:600}
+    .rcpt-sub{font-size:11.5px;color:#666;margin-top:6px;line-height:1.5}
+    .rcpt-meta{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#666;margin-bottom:12px}
+    .rcpt-meta b{display:block;color:#111;font-size:13.5px;font-weight:600;margin-top:1px}
+    .rcpt-for{font-size:12px;color:#666;margin-bottom:3px}
+    .rcpt-cust{font-size:16px;font-weight:700;margin-bottom:14px;line-height:1.3}
+    .rcpt-cust span{display:block;font-size:12.5px;font-weight:400;color:#666;margin-top:1px}
+    .rcpt-items{border-top:1px solid #e6e6e6;border-bottom:1px solid #e6e6e6;margin-bottom:12px}
+    .rcpt-it{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:9px 0;border-top:1px solid #e6e6e6}
+    .rcpt-it:first-child{border-top:none}
+    .rcpt-ix{display:flex;gap:8px;min-width:0}
+    .rcpt-no{font-size:12.5px;color:#999;font-weight:600;padding-top:1px;min-width:14px}
+    .rcpt-n{font-size:14px;font-weight:600;line-height:1.3}
+    .rcpt-q{font-size:12px;color:#666;margin-top:2px}
+    .rcpt-q s{color:#999;margin-left:6px}
+    .rcpt-amt{font-size:14px;font-weight:600;white-space:nowrap;padding-top:1px}
+    .rcpt-sum{display:flex;justify-content:space-between;font-size:13px;color:#555;padding:3px 0}
+    .rcpt-sum.disc{color:#1B7F3B;font-weight:600}
+    .rcpt-tot{display:flex;justify-content:space-between;align-items:baseline;margin-top:8px;padding-top:10px;border-top:2px solid #111}
+    .rcpt-tot .k{font-size:13px;font-weight:700;letter-spacing:0.1em}
+    .rcpt-tot .v{font-size:23px;font-weight:700;letter-spacing:-0.01em}
+    .rcpt-pay{font-size:12.5px;color:#555;margin-top:10px;padding-top:10px;border-top:1px solid #e6e6e6;display:flex;justify-content:space-between;gap:10px}
+    .rcpt-pay b{color:#111;font-weight:600;text-align:right}
+    .rcpt-due{border:2px solid #B45309;border-radius:8px;padding:11px 13px;margin-top:12px;background:#FFF7ED;display:flex;justify-content:space-between;align-items:baseline}
+    .rcpt-due .k{font-size:12px;font-weight:700;color:#B45309;letter-spacing:0.08em}
+    .rcpt-due .v{font-size:20px;font-weight:700;color:#B45309}
+    .rcpt-hist{margin-top:12px;padding-top:10px;border-top:1px solid #e6e6e6}
+    .rcpt-hist h4{font-size:11px;letter-spacing:0.09em;color:#666;margin:0 0 5px;font-weight:700}
+    .rcpt-hl{display:flex;justify-content:space-between;font-size:12.5px;color:#444;padding:2px 0}
+    .rcpt-note{background:#F0FAF1;border:1px solid #BBE3C0;border-radius:8px;padding:10px 12px;margin-top:12px;font-size:12.5px;color:#1a6b2a;text-align:center;line-height:1.5}
+    .rcpt-ft{text-align:center;font-size:11.5px;color:#777;margin-top:14px;padding-top:11px;border-top:1px solid #e6e6e6;line-height:1.7}
+    @media print{.nav,.np,.strip{display:none!important} body{background:#fff} .rcpt{max-width:80mm;border-radius:0;padding:4mm;font-size:13px} .rcpt-logo{font-size:17px} .rcpt-mark{height:44px}} body.printing-statement *{visibility:hidden} body.printing-statement #karu-statement,body.printing-statement #karu-statement *{visibility:visible} body.printing-statement #karu-statement{position:absolute;left:0;top:0;width:100%}
     .sale-layer{position:fixed;inset:0;z-index:120;background:#050A1F;overflow-y:auto;padding:16px 16px calc(28px + env(safe-area-inset-bottom,0px))}
     .sale-layer>*{max-width:520px;margin-left:auto;margin-right:auto}
     .layer-hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;font-size:18px;font-weight:600;color:#FFFFFF}
