@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { ROLES, authIfNeeded, authRestore, authSignOut, can, fetchBalances, loadBiz, loadTeam } from "./lib";
+import { IDLE_MINUTES, ROLES, authIfNeeded, authRestore, authSignOut, can, fetchBalances, loadBiz, loadTeam } from "./lib";
 import { GS } from "./styles";
 import { LoginScreen } from "./screens/LoginScreen";
 import { SidePanel } from "./screens/SidePanel";
@@ -19,7 +19,7 @@ export default function App() {
   const [panel,setPanel]=useState(false);
   const [lapsed,setLapsed]=useState(false);
   const [teamReady,setTeamReady]=useState(false);
-  const IDLE_MS=30*60*1000; // 30 minutes
+  const IDLE_MS=IDLE_MINUTES*60*1000;
   
   // Restore a saved session if it's still within the idle window
   useEffect(()=>{

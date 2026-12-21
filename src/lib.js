@@ -26,6 +26,10 @@ export const loadTeam = async (user) => {
 // Business identity — defaults; overridden at app start from karu_settings
 // A floor read from a stored value that may be blank, text or zero. Never returns NaN, because a
 // NaN floor makes every comparison false and the cash alert stops firing with nothing to show for it.
+// How long the app sits idle before it signs you out. One figure, used by the timer in App and
+// by the notice on the login screen, because the notice was hardcoded and said five minutes
+// for a while after the timer had changed.
+export const IDLE_MINUTES = 30;
 export const safeFloor = (v, fallback=15000) => { const n=Number(v); return Number.isFinite(n)&&n>0?n:fallback; };
 export const BIZ = { name:"KARU FURNITURE", tagline:"Quality, Affordable, Stylish", site:"karufurniture.netlify.app",
   address:"Off Kihara-Gachie-Karura Rd, Nairobi", phone1:"0720 772 866", phone2:"0792 933 413", safetyFloor:15000 };

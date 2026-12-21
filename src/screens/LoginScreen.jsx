@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { authSetPassword, authSignIn, authSignOut, pwStrength, sb } from "../lib";
+import { IDLE_MINUTES, authSetPassword, authSignIn, authSignOut, pwStrength, sb } from "../lib";
 import { GS } from "../styles";
 
 export function LoginScreen({onLogin,lapsed}){
@@ -67,7 +67,7 @@ export function LoginScreen({onLogin,lapsed}){
     <div style={{minHeight:"100vh",display:"flex",justifyContent:"center",alignItems:"center",padding:24}}>
       <div style={{background:"#0A1128",border:"1px solid #1A2A4A",borderRadius:12,padding:"36px 28px",maxWidth:360,width:"100%"}}>
         <div style={{textAlign:"center",marginBottom:24}}><div style={{fontSize:24,fontWeight:600,color:"#F5C000",letterSpacing:"0.1em"}}>KARU</div><div style={{fontSize:13,color:"#8899AA",marginTop:4}}>Accounts System</div></div>
-        {lapsed&&<div style={{background:"rgba(232,164,91,0.1)",border:"1px solid rgba(232,164,91,0.3)",borderRadius:8,padding:"9px 12px",marginBottom:14,fontSize:12,color:"#E8A45B",textAlign:"center"}}>Logged out after 5 minutes of inactivity. Please sign in again.</div>}
+        {lapsed&&<div style={{background:"rgba(232,164,91,0.1)",border:"1px solid rgba(232,164,91,0.3)",borderRadius:8,padding:"9px 12px",marginBottom:14,fontSize:12,color:"#E8A45B",textAlign:"center"}}>Logged out after {IDLE_MINUTES} minutes of inactivity. Please sign in again.</div>}
         {stage==="user"&&(<>
           <div className="field"><label>Username</label><input value={username} onChange={e=>{setUsername(e.target.value);setErr("");}} onKeyDown={e=>e.key==="Enter"&&findUser()} placeholder="Your username" autoFocus autoCapitalize="none"/></div>
           {err&&<div style={{color:"#E85B5B",fontSize:13,marginBottom:12}}>{err}</div>}
