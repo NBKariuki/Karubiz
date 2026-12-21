@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { can, fmtK, getMoney, sb, todayStr } from "../lib";
+import { BIZ, can, fmtK, getMoney, safeFloor, sb, todayStr } from "../lib";
 import { addDays, breakEven, runwayWeeks, num, paceFrom, pctDelta, rangesFor, reconSummary, TONE, typeStatuses } from "../analytics";
 
 const Card = ({children,onClick,style}) => <div className="card" onClick={onClick} style={{marginBottom:10,cursor:onClick?"pointer":"default",...style}}>{children}</div>;
@@ -29,19 +29,27 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
   const [sup,setSup]=useState(null);
   const [pace,setPace]=useState(null);
   const [lines,setLines]=useState([]);
+  const [failed,setFailed]=useState([]);
 
   useEffect(()=>{
     let live=true; const T=todayStr(); let owedInfo=null, supInfo=null;
+    setFailed([]);
+    // A fetch that fails must not render as a clean morning. "We owe" quietly vanishing is the
+    // worst thing this screen can do, so every failure is named on the page.
+    const failing=what=>{ if(live) setFailed(f=>f.includes(what)?f:[...f,what]); };
     (async()=>{
       if(!manager){ try{
         const rows=(await sb.get("karu_sales",`select=total,voided&date=eq.${T}&served_by=eq.${encodeURIComponent(user.full_name)}`)).filter(s=>!s.voided);
         if(live) setToday({n:rows.length,total:rows.reduce((a,s)=>a+num(s.total),0)});
-      }catch{} }
+      }catch(e){ console.error("home today:",e); failing("today's sales"); } }
       if(can(user,"orders")) try{
         // Two different things, deliberately kept apart. Goods received and not paid for is a
         // debt. A balance on an order that has not arrived is a commitment, not a debt.
         const os=await sb.getAll("karu_orders","select=id,order_no,date,suppliers&order=date.asc,id.asc");
-        let debt=0, debtN=0, open=0, openN=0, out=0, outN=0, oldOut=0, oldOutN=0, activeN=0;
+        let debt=0, open=0, openN=0, out=0, oldOut=0, activeN=0;
+        // Counted as distinct things rather than as supplier lines: two unpaid orders from one
+        // yard is one supplier, and one order with two prepaid suppliers is one order.
+        const debtSup=new Set(), outOrders=new Set(), oldOutOrders=new Set();
         const cut=addDays(T,-30);
         os.forEach(o=>{
           // Active: placed with a supplier and the goods are not here yet. A draft has not been
@@ -54,21 +62,21 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
           const bal=cost-num(sp.deposit_paid||0);
           // Settled when it was received, under the rule that applied before v94.
           if(sp.settled_by_trip) return;
-          if(sp.received_trip_no){ if(bal>0.5){ debt+=bal; debtN++; } return; }
+          if(sp.received_trip_no){ if(bal>0.5){ debt+=bal; debtSup.add(String(sp.supplier||"").trim().toLowerCase()||("#"+o.id)); } return; }
           if(bal>0.5){ open+=bal; openN++; }
           const pre=num(sp.deposit_paid||0);
-          if(pre>0.5){ out+=pre; outN++; if(String(o.date||"")<cut){ oldOut+=pre; oldOutN++; } }
+          if(pre>0.5){ out+=pre; outOrders.add(o.id); if(String(o.date||"")<cut){ oldOut+=pre; oldOutOrders.add(o.id); } }
           });
         });
-        supInfo={debt,debtN,open,openN,out,outN,oldOut,oldOutN,activeN};
+        supInfo={debt,debtN:debtSup.size,open,openN,out,outN:outOrders.size,oldOut,oldOutN:oldOutOrders.size,activeN};
         if(live) setSup(supInfo);
-      }catch{}
+      }catch(e){ console.error("home orders:",e); failing("supplier balances"); }
       try{
         const rows=await sb.getAll("karu_sales","select=id,date,balance_due&balance_due=gt.0&voided=eq.false&order=date.asc,id.asc");
         const old=rows.filter(s=>String(s.date)<addDays(T,-30));
         owedInfo={n:rows.length,total:rows.reduce((a,s)=>a+num(s.balance_due),0),oldN:old.length,oldAmt:old.reduce((a,s)=>a+num(s.balance_due),0)};
         if(live) setOwed(owedInfo);
-      }catch{}
+      }catch(e){ console.error("home owed:",e); failing("customer balances"); }
       if(!manager) return;
       const [y,m]=T.split("-").map(Number); let sy=y, sm=m-3; if(sm<=0){ sm+=12; sy--; }
       const R=rangesFor("month",T);
@@ -85,27 +93,32 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
       const ok=r=>r.status==="fulfilled"?r.value:null;
       const p=ok(sales)?paceFrom(ok(sales),T):null;
       if(live) setPace(p);
-      // attention lines, most urgent first, three at most
+      // Attention lines. Each carries a weight and the list is sorted by it before the three
+      // slots are taken, so order on the page is a decision rather than the order they happen
+      // to be built in. Running out of stock loses sales today; a stale reconciliation does not.
       const L=[];
-      const sn=ok(snap); let floor=15000; try{ const v=localStorage.getItem("karu_safety_floor"); if(v) floor=Number(v); }catch{}
-      if(sn&&num(sn.cash)+num(sn.bank)+num(sn.petty)<floor) L.push({k:"cash",hot:true,text:"Cash and bank are below your safety floor.",go:()=>goReports("business")});
+      const sn=ok(snap); const floor=safeFloor(BIZ.safetyFloor);
+      // Petty cash is not a buffer you can pay rent from, so the floor and the runway count
+      // cash and bank only.
+      const liquid=sn?num(sn.cash)+num(sn.bank):0;
+      if(sn&&liquid<floor) L.push({k:"cash",w:100,hot:true,text:"Cash and bank are below your safety floor.",go:()=>goReports("business")});
       const bk=ok(mon)?breakEven(ok(mon),T):null;
-      if(sn&&bk&&bk.overhead>0){ const wks=runwayWeeks(num(sn.cash)+num(sn.bank)+num(sn.petty),bk.overhead); if(wks!==null&&wks<6) L.push({k:"runway",hot:true,text:`Cash and bank cover about ${Math.max(0,Math.round(wks))} week${Math.round(wks)===1?"":"s"} of expenses.`,go:()=>goReports("business")}); }
-      if(owedInfo&&owedInfo.oldN) L.push({k:"aged",hot:true,text:`${owedInfo.oldN} balance${owedInfo.oldN===1?"":"s"} over 30 days old, ${fmtK(owedInfo.oldAmt)}.`,go:onOwed});
-      if(supInfo&&supInfo.oldOutN) L.push({k:"preold",hot:true,text:`${fmtK(supInfo.oldOut)} paid on ${supInfo.oldOutN} order${supInfo.oldOutN===1?"":"s"} that have not arrived in over 30 days.`,go:()=>onSupplierOwed("open")});
+      if(sn&&bk&&bk.overhead>0){ const wks=runwayWeeks(liquid,bk.overhead); if(wks!==null&&wks<6) L.push({k:"runway",w:95,hot:true,text:`Cash and bank cover about ${Math.max(0,Math.round(wks))} week${Math.round(wks)===1?"":"s"} of expenses.`,go:()=>goReports("business")}); }
+      if(owedInfo&&owedInfo.oldN) L.push({k:"aged",w:85,hot:true,text:`${owedInfo.oldN} balance${owedInfo.oldN===1?"":"s"} over 30 days old, ${fmtK(owedInfo.oldAmt)}.`,go:onOwed});
+      if(supInfo&&supInfo.oldOutN) L.push({k:"preold",w:80,hot:true,text:`${fmtK(supInfo.oldOut)} paid on ${supInfo.oldOutN} order${supInfo.oldOutN===1?"":"s"} that have not arrived in over 30 days.`,go:()=>onSupplierOwed("open")});
       const rs=ok(rec)?reconSummary(ok(rec),T):null;
-      if(rs&&rs.count){ const ds=rs.daysSince("sacco"); if(ds!==null&&ds>=14) L.push({k:"recstale",text:`Bank was last reconciled ${ds} days ago.`,go:()=>goReports("business")}); }
-      if(rs&&rs.thisM.abs>=1000&&rs.thisM.abs>rs.lastM.abs) L.push({k:"recgap",text:`Reconciliation gaps are ${fmtK(rs.thisM.abs)} this month, up from ${fmtK(rs.lastM.abs)} last month.`,go:()=>goReports("business")});
-      if(p&&p.est&&p.f>=0.3&&bk&&bk.be&&p.est<bk.be*0.95) L.push({k:"be",text:`This month is on pace for ${fmtK(p.est)}, below break-even of ${fmtK(bk.be)}.`,go:()=>goReports("business")});
-      if(p&&p.est&&p.lastTotal&&p.f>=0.3&&p.est<p.lastTotal*0.85) L.push({k:"pace",text:`This month is on pace for ${fmtK(p.est)}, ${Math.round((1-p.est/p.lastTotal)*100)}% below last month.`,go:()=>goReports("sales")});
+      if(rs&&rs.count){ const ds=rs.daysSince("sacco"); if(ds!==null&&ds>=14) L.push({k:"recstale",w:30,text:`Bank was last reconciled ${ds} days ago.`,go:()=>goReports("business")}); }
+      if(rs&&rs.thisM.abs>=1000&&rs.thisM.abs>rs.lastM.abs) L.push({k:"recgap",w:25,text:`Reconciliation gaps are ${fmtK(rs.thisM.abs)} this month, up from ${fmtK(rs.lastM.abs)} last month.`,go:()=>goReports("business")});
+      if(p&&p.est&&p.f>=0.3&&bk&&bk.be&&p.est<bk.be*0.95) L.push({k:"be",w:45,text:`This month is on pace for ${fmtK(p.est)}, below break-even of ${fmtK(bk.be)}.`,go:()=>goReports("business")});
+      if(p&&p.est&&p.lastTotal&&p.f>=0.3&&p.est<p.lastTotal*0.85) L.push({k:"pace",w:40,text:`This month is on pace for ${fmtK(p.est)}, ${Math.round((1-p.est/p.lastTotal)*100)}% below last month.`,go:()=>goReports("sales")});
       const ts=ok(ov)&&ok(wk)?typeStatuses(ok(wk),ok(ov),T):[];
       const slow=ts.filter(t=>t.status==="Slow"||t.status==="Slowing").map(t=>t.name);
-      if(slow.length) L.push({k:"slow",text:`${slow.slice(0,3).join(", ")} ${slow.length===1?"is":"are"} selling slower than usual.`,go:()=>goReports("sales")});
+      if(slow.length) L.push({k:"slow",w:50,text:`${slow.slice(0,3).join(", ")} ${slow.length===1?"is":"are"} selling slower than usual.`,go:()=>goReports("sales")});
       const low=ts.filter(t=>t.cover!==null&&t.cover<3&&t.status!=="Slow"&&t.rate>0).map(t=>t.name);
-      if(low.length) L.push({k:"low",text:`${low.slice(0,3).join(", ")}: under 3 weeks of stock.`,go:()=>goReports("sales")});
+      if(low.length) L.push({k:"low",w:70,text:`${low.slice(0,3).join(", ")}: under 3 weeks of stock.`,go:()=>goReports("sales")});
       const c=ok(cur), pv=ok(prev);
-      if(c&&pv&&num(c.invoiced)>0&&num(pv.invoiced)>0){ const mc=num(c.gross_profit)/num(c.invoiced)*100, mp=num(pv.gross_profit)/num(pv.invoiced)*100; if(mc<mp-3) L.push({k:"margin",text:`Margin is down ${(mp-mc).toFixed(1)} points on the same days last month.`,go:()=>goReports("sales")}); }
-      if(live) setLines(L.slice(0,3));
+      if(c&&pv&&num(c.invoiced)>0&&num(pv.invoiced)>0){ const mc=num(c.gross_profit)/num(c.invoiced)*100, mp=num(pv.gross_profit)/num(pv.invoiced)*100; if(mc<mp-3) L.push({k:"margin",w:35,text:`Margin is down ${(mp-mc).toFixed(1)} points on the same days last month.`,go:()=>goReports("sales")}); }
+      if(live) setLines([...L].sort((a,b)=>(b.w||0)-(a.w||0)).slice(0,3));
     })();
     return ()=>{live=false;};
   },[tick]);
@@ -118,13 +131,21 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
         <div style={{fontSize:26,fontWeight:700,color:"#F5C000"}}>{today?fmtK(today.total):"..."}</div>
         <div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>{today?`${today.n} sale${today.n===1?"":"s"}`:""}</div>
       </Card>}
+      {failed.length>0&&(
+        <div style={{background:"rgba(232,91,91,0.08)",border:"1px solid rgba(232,91,91,0.35)",
+            borderRadius:8,padding:"9px 12px",marginBottom:10,fontSize:13,color:"#E8A0A0",lineHeight:1.4}}>
+          Could not load {failed.join(" and ")}. What you see below is incomplete.
+        </div>)}
       {(()=>{
         // One tile per thing that needs attention, each with its own tint. A tile with nothing
         // in it does not appear at all, so an empty day shows an empty top.
         const tiles=[];
         // Three across one row on a phone, so the wording stays short and the figure does the
         // talking. fmtK already drops the KSh for the compact form.
-        const k=n=>fmtK(n).replace("KSh ","");
+        // fmtK already drops the KSh for the compact form. Past six digits the grouped number
+        // no longer fits three across a phone, so it goes to millions.
+        const k=n=>{ const v=Math.abs(Math.round(Number(n)||0));
+          return v>=1000000?(Math.round(Number(n)/100000)/10).toFixed(1).replace(/\.0$/,"")+"M":fmtK(n).replace("KSh ",""); };
         if(owed&&(manager?owed.total>0.5:owed.n>0)) tiles.push({k:"cust",tint:"#E8A45B",
           label:manager?"Customers owe":"To collect",
           value:manager?k(owed.total):String(owed.n),
@@ -133,9 +154,12 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
         if(sup&&sup.debt>0.5) tiles.push({k:"sup",tint:"#E85B5B",
           label:"We owe",value:k(sup.debt),
           note:`${sup.debtN} supplier${sup.debtN===1?"":"s"}`,go:()=>onSupplierOwed("unpaid")});
+        // Money due when these arrive is a commitment, not a debt, so it gets its own figure
+        // beside "We owe" and keeps the gold rather than the red.
         if(sup&&sup.activeN>0) tiles.push({k:"act",tint:"#F5C000",
-          label:"Active orders",value:String(sup.activeN),
-          note:sup.open>0.5?`${k(sup.open)} to pay`:"not here yet",
+          label:sup.open>0.5?"To pay on arrival":"Active orders",
+          value:sup.open>0.5?k(sup.open):String(sup.activeN),
+          note:`${sup.activeN} order${sup.activeN===1?"":"s"} not here yet`,
           go:()=>onSupplierOwed("open")});
         if(!tiles.length) return null;
         const Tile=({t})=>(
@@ -177,7 +201,7 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
               {lines.filter(l=>!l.hot).length>0&&`${lines.filter(l=>!l.hot).length} to watch`}
             </span>
           </div>
-          {[...lines].sort((a,b)=>(b.hot?1:0)-(a.hot?1:0)).map((l,i)=>(
+          {lines.map((l,i)=>(
             <div key={l.k} onClick={l.go} role={l.go?"button":undefined}
               style={{display:"flex",gap:10,alignItems:"flex-start",padding:"8px 0",
                 borderTop:i?"1px solid #16233D":"none",cursor:l.go?"pointer":"default"}}>

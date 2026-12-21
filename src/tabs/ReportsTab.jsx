@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { errMsg, fmtK, getMoney, isDirect, sb, todayStr } from "../lib";
+import { BIZ, errMsg, fmtK, getMoney, isDirect, safeFloor, sb, todayStr } from "../lib";
 import { fmt, num, pctChange, pctDelta, ptsDelta, TONE, trendOf, addDays, rangesFor, ewma, sdev, sumOf, weekStart, STATUS_COLOR, statusFor, planNote, reconSummary, causeLabel, breakEven, runwayWeeks, daysIn } from "../analytics";
 
 
@@ -203,7 +203,10 @@ export function ReportsTab({user,bal,initialSection}){
   const liquidOf=s=>s?num(s.cash)+num(s.bank)+num(s.petty):0;
   const liquid=liquidOf(snap);
   const stockCost=snap?num(snap.stock_cost):0, stockRetail=snap?num(snap.stock_retail):0;
-  const SAFETY_FLOOR=(()=>{ try{ const v=localStorage.getItem("karu_safety_floor"); return v?Number(v):15000; }catch{ return 15000; } })();
+  const SAFETY_FLOOR=safeFloor(BIZ.safetyFloor);
+  // Petty cash is not a buffer you can pay rent from, so the floor, the runway and the row
+  // labelled "Cash and bank" all count cash and bank only. Capital still includes it.
+  const cashBank=snap?num(snap.cash)+num(snap.bank):0;
 
   const fSales=data.sales.filter(s=>inR(s,R.from,R.to));
   const fExp=data.expenses.filter(e=>inR(e,R.from,R.to));
@@ -248,7 +251,7 @@ export function ReportsTab({user,bal,initialSection}){
   const soWhat=()=>{
     if(!cur) return "";
     if(section==="business"){
-      if(liquid<SAFETY_FLOOR) return `Liquid money is below your safety floor of ${fmtK(SAFETY_FLOOR)}. Hold non-essential spending and collect balances.`;
+      if(cashBank<SAFETY_FLOOR) return `Liquid money is below your safety floor of ${fmtK(SAFETY_FLOOR)}. Hold non-essential spending and collect balances.`;
       if(num(cur.net_profit)<0) return "Profit is negative for this period. Check margin on what sold and whether expenses are running ahead of sales.";
       if(prev&&num(prev.net_profit)>0&&num(cur.net_profit)<num(prev.net_profit)*0.8) return `Profit is down ${Math.abs(pctChange(cur.net_profit,prev.net_profit)).toFixed(0)}% on the comparison period. Look at margin and expenses.`;
       if(num(snap.receivables)>liquid&&num(snap.receivables)>0) return `Customers owe you ${fmtK(num(snap.receivables))}, more than the liquid money you hold. Collecting balances is the quickest cash.`;
@@ -335,7 +338,7 @@ export function ReportsTab({user,bal,initialSection}){
         const T=todayStr(), bk=breakEven(an.monthly,T); if(!bk.be) return null;
         const [yy,mm,dd]=T.split("-").map(Number), left=daysIn(yy,mm)-dd+1;
         const cm=an.monthly.find(r=>String(r.month).slice(0,7)===T.slice(0,7)); const soFar=cm?num(cm.invoiced):0;
-        const gap=Math.max(0,bk.be-soFar), wks=runwayWeeks(liquid,bk.overhead);
+        const gap=Math.max(0,bk.be-soFar), wks=runwayWeeks(cashBank,bk.overhead);
         const keys=new Set(bk.keys); const cat={};
         data.expenses.filter(e=>keys.has(String(e.date).slice(0,7))&&!isDirect(e.category)).forEach(e=>{ cat[e.category]=(cat[e.category]||0)+num(e.amount); });
         const top=Object.entries(cat).sort(([,a],[,b])=>b-a).slice(0,6);
@@ -350,9 +353,9 @@ export function ReportsTab({user,bal,initialSection}){
             <Row label="Break-even sales a month" value={fmtK(bk.be)} bold color="#F5C000"/>
             <Row label="Sold so far this month" value={fmtK(soFar)}/>
             {gap>0?<Row label="Still needed this month" sub={`about ${fmtK(gap/left)} a day for ${left} day${left===1?"":"s"}`} value={fmtK(gap)} color="#E8A45B"/>:<Row label="Break-even reached" sub={`${fmtK(soFar-bk.be)} above`} value="Yes" color="#4CAF50"/>}
-            <Row label="Cash and bank" value={fmtK(liquid)}/>
+            <Row label="Cash and bank" value={fmtK(cashBank)}/>
             <Row label="Runway" value={`${wks.toFixed(1)} weeks`} bold color={wks<6?"#E85B5B":"#4CAF50"}/>
-            {bk.net<0&&<Row label="At the current loss" sub={`${fmtK(Math.abs(bk.net))} a month`} value={`${(liquid/Math.abs(bk.net)).toFixed(1)} months`} color="#E85B5B"/>}
+            {bk.net<0&&<Row label="At the current loss" sub={`${fmtK(Math.abs(bk.net))} a month`} value={`${(cashBank/Math.abs(bk.net)).toFixed(1)} months`} color="#E85B5B"/>}
             {top.length>0&&<>
               <div style={{fontSize:13,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.05em",margin:"14px 0 4px"}}>Where overhead goes</div>
               {top.map(([c,v])=><Row key={c} label={c} value={fmtK(v/bk.months)}/>)}

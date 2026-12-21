@@ -11,6 +11,9 @@ export function Fab({show,onNew,onHistory}){
     window.addEventListener("scroll",onScroll,{passive:true}); document.addEventListener("focusin",onIn); document.addEventListener("focusout",onOut);
     return ()=>{ window.removeEventListener("scroll",onScroll); document.removeEventListener("focusin",onIn); document.removeEventListener("focusout",onOut); };
   },[]);
+  // Hidden is sticky state. Coming back from another tab or a closed layer must not leave the
+  // button invisible, which on a short page leaves no way to scroll it back.
+  useEffect(()=>{ if(show) setHidden(false); },[show]);
   if(!show) return null;
   return (
     <div className={`fab${hidden?" off":""}`}>

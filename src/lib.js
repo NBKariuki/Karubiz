@@ -24,12 +24,15 @@ export const loadTeam = async (user) => {
   }
 };
 // Business identity — defaults; overridden at app start from karu_settings
+// A floor read from a stored value that may be blank, text or zero. Never returns NaN, because a
+// NaN floor makes every comparison false and the cash alert stops firing with nothing to show for it.
+export const safeFloor = (v, fallback=15000) => { const n=Number(v); return Number.isFinite(n)&&n>0?n:fallback; };
 export const BIZ = { name:"KARU FURNITURE", tagline:"Quality, Affordable, Stylish", site:"karufurniture.netlify.app",
-  address:"Off Kihara-Gachie-Karura Rd, Nairobi", phone1:"0720 772 866", phone2:"0792 933 413" };
+  address:"Off Kihara-Gachie-Karura Rd, Nairobi", phone1:"0720 772 866", phone2:"0792 933 413", safetyFloor:15000 };
 export const loadBiz = async () => {
   try{
     const r = await fetch(`${SB_URL}/rest/v1/karu_settings?id=eq.business&select=*`, {headers:H});
-    if(r.ok){ const rows=await r.json(); if(rows&&rows[0]){ const s=rows[0]; BIZ.name=s.name||BIZ.name; BIZ.address=s.address||BIZ.address; BIZ.phone1=s.phone1||BIZ.phone1; BIZ.phone2=s.phone2!=null?s.phone2:BIZ.phone2; BIZ.tagline=s.tagline||BIZ.tagline; BIZ.site=s.site||BIZ.site; } }
+    if(r.ok){ const rows=await r.json(); if(rows&&rows[0]){ const s=rows[0]; BIZ.name=s.name||BIZ.name; BIZ.address=s.address||BIZ.address; BIZ.phone1=s.phone1||BIZ.phone1; BIZ.phone2=s.phone2!=null?s.phone2:BIZ.phone2; BIZ.tagline=s.tagline||BIZ.tagline; BIZ.site=s.site||BIZ.site; BIZ.safetyFloor=safeFloor(s.safety_floor,BIZ.safetyFloor); } }
   }catch(e){ /* keep defaults */ }
 };
 export const bizPhones = () => [BIZ.phone1,BIZ.phone2].filter(Boolean).join(" · ");
@@ -188,7 +191,9 @@ export const niceDate = d => {
   const M=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][Number(m)-1];
   return M?`${Number(day)} ${M} ${y}`:String(d);
 };
-export const todayStr = () => new Date().toISOString().split("T")[0];
+// The local date, not the UTC one. toISOString() is a day behind between midnight and 3am in
+// Nairobi, which stamped late sales on the wrong day and, on the 1st, read the month as the last one.
+export const todayStr = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
 export const initials = n => (n||"").split(" ").map(w=>w[0]||"").join("").toUpperCase();
 export const EDIT_WINDOW_MS = 24*60*60*1000;
 export const withinWindow = createdAt => { if(!createdAt) return true; return (Date.now()-new Date(createdAt).getTime()) < EDIT_WINDOW_MS; };

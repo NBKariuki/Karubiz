@@ -19,7 +19,7 @@ export default function App() {
   const [panel,setPanel]=useState(false);
   const [lapsed,setLapsed]=useState(false);
   const [teamReady,setTeamReady]=useState(false);
-  const IDLE_MS=5*60*1000; // 5 minutes
+  const IDLE_MS=30*60*1000; // 30 minutes
   
   // Restore a saved session if it's still within the idle window
   useEffect(()=>{
