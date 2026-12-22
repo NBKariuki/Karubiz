@@ -1,29 +1,90 @@
 import { useState, useEffect } from "react";
 import { BIZ, errMsg, fmtK, getMoney, isDirect, safeFloor, sb, todayStr } from "../lib";
-import { fmt, num, pctChange, pctDelta, ptsDelta, TONE, trendOf, addDays, rangesFor, ewma, sdev, sumOf, weekStart, STATUS_COLOR, statusFor, planNote, reconSummary, causeLabel, breakEven, runwayWeeks, daysIn } from "../analytics";
+import { fmt, num, pctChange, pctDelta, ptsDelta, TONE, addDays, rangesFor, ewma, sdev, sumOf, weekStart, STATUS_COLOR, statusFor, planNote, reconSummary, causeLabel, breakEven, runwayWeeks, daysIn } from "../analytics";
 
 
 const PERIODS = [["week","7 days"],["month","Month"],["year","Year"],["all","All"]];
 const SECTIONS = [["business","Business"],["sales","Sales"],["stock","Stock"],["expenses","Expenses"]];
 
 // ---------- small pieces ----------
-function Spark({vals,color}){
+const MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const monLabel=m=>{ const [y,mo]=String(m).slice(0,7).split("-"); return MON[parseInt(mo,10)-1]+" "+String(y).slice(2); };
+const monShort=m=>MON[parseInt(String(m).slice(5,7),10)-1];
+// Axis numbers have to fit a phone, so money is shown short. Counts and percentages are small
+// enough to print whole.
+const axisFmt=(v,kind)=>{
+  if(kind==="pct") return (Math.round(v*10)/10)+"%";
+  if(kind==="count") return String(Math.round(v));
+  const a=Math.abs(v);
+  if(a>=1000000) return (Math.round(v/100000)/10)+"M";
+  if(a>=1000) return Math.round(v/1000)+"k";
+  return String(Math.round(v));
+};
+
+// The last point may be the month we are standing in. It is drawn hollow, on a dashed segment,
+// because a month that is two thirds over is not comparable to the ones before it.
+function Spark({vals,color,partial}){
   if(!vals||vals.length<2) return null;
-  const w=64,h=22,mn=Math.min(...vals),mx=Math.max(...vals),rg=mx-mn||1;
-  const pts=vals.map((v,i)=>`${(i/(vals.length-1)*w).toFixed(1)},${(h-2-((v-mn)/rg)*(h-4)).toFixed(1)}`).join(" ");
-  return <svg width={w} height={h} style={{display:"block"}}><polyline points={pts} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"/></svg>;
+  const w=64,h=22,pad=2.2,n=vals.length;
+  const mn=Math.min(...vals),mx=Math.max(...vals),rg=mx-mn||1;
+  const X=i=>pad+(i/(n-1))*(w-pad*2);
+  const Y=v=>h-pad-((v-mn)/rg)*(h-pad*2);
+  const solid=vals.slice(0,partial?n-1:n).map((v,i)=>`${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ");
+  return <svg width={w} height={h} style={{display:"block",overflow:"visible"}}>
+    {solid.includes(" ")&&<polyline points={solid} fill="none" stroke={color} strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"/>}
+    {partial&&<line x1={X(n-2)} y1={Y(vals[n-2])} x2={X(n-1)} y2={Y(vals[n-1])} stroke={color} strokeWidth="1.8" strokeDasharray="2 2" strokeLinecap="round"/>}
+    <circle cx={X(n-1)} cy={Y(vals[n-1])} r="2.3" fill={partial?"#0A1128":color} stroke={color} strokeWidth="1.3"/>
+  </svg>;
 }
-function Kpi({label,value,sub,delta,spark,onClick,color="#F5C000"}){
-  const tr=trendOf(spark);
+
+// The full size version, for the sheet. This is where axes belong: money and counts are drawn
+// from zero so a flat metric draws flat, and percentages get a padded floor instead, because
+// zero would squash every margin the business will ever have into one line at the top.
+function MonthChart({points,color,kind}){
+  if(!points||points.length<2) return <div style={{color:"#8A97A8",fontSize:13,padding:"14px 0"}}>Not enough months yet to draw this.</div>;
+  const W=320,H=148,L=42,R=10,T=12,B=24,n=points.length;
+  const vals=points.map(p=>p.v);
+  let mn=Math.min(...vals),mx=Math.max(...vals);
+  // Percentages get a padded floor; zero would squash every margin into one line at the top.
+  // Money and counts start at zero, with headroom so the best month is not drawn flush
+  // against the top gridline.
+  if(kind==="pct"){ const pad=(mx-mn)*0.2||1; mn-=pad; mx+=pad; } else { mn=Math.min(0,mn); mx=mx+(mx-mn)*0.08; }
+  if(mx<=mn) mx=mn+1;
+  const X=i=>L+(i/(n-1))*(W-L-R);
+  const Y=v=>T+(1-(v-mn)/(mx-mn))*(H-T-B);
+  const partial=points[n-1].partial;
+  const solid=points.slice(0,partial?n-1:n).map((p,i)=>`${X(i).toFixed(1)},${Y(p.v).toFixed(1)}`).join(" ");
+  const ticks=[0,0.5,1].map(f=>mn+f*(mx-mn));
+  const every=n>7?2:1;
+  return <svg viewBox={`0 0 ${W} ${H}`} style={{width:"100%",height:"auto",display:"block"}} role="img">
+    {ticks.map((t,i)=>(<g key={i}>
+      <line x1={L} y1={Y(t)} x2={W-R} y2={Y(t)} stroke="#1A2A4A" strokeWidth="1"/>
+      <text x={L-6} y={Y(t)+3.5} textAnchor="end" fontSize="9" fill="#8A97A8">{axisFmt(t,kind)}</text>
+    </g>))}
+    {points.map((p,i)=>i%every===0&&(
+      <text key={p.month} x={X(i)} y={H-7} textAnchor="middle" fontSize="9" fill="#8A97A8">{monShort(p.month)}</text>))}
+    {solid.includes(" ")&&<polyline points={solid} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"/>}
+    {partial&&<line x1={X(n-2)} y1={Y(points[n-2].v)} x2={X(n-1)} y2={Y(points[n-1].v)} stroke={color} strokeWidth="2" strokeDasharray="3 3" strokeLinecap="round"/>}
+    {points.map((p,i)=>(
+      <circle key={p.month} cx={X(i)} cy={Y(p.v)} r={i===n-1?3.4:2.6}
+        fill={p.partial?"#0A1128":color} stroke={color} strokeWidth={p.partial?1.6:0}/>))}
+  </svg>;
+}
+// The figure follows the period you picked. The line is always monthly and cannot follow a
+// week, so it says which months it covers instead of leaving you to assume. It used to carry
+// "Rising over N months", measured last-against-the-mean while the percentage beside it was
+// measured last-against-previous, so the two disagreed on the same card.
+function Kpi({label,value,sub,delta,spark,window:win,partial,onClick,color="#F5C000"}){
+  const stroke=delta?TONE[delta.tone]:color;
   return (
     <div className="card" onClick={onClick} style={{marginBottom:0,cursor:onClick?"pointer":"default",minWidth:0}}>
       <div style={{fontSize:12,color:"#8899AA",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:6}}>{label}</div>
       <div style={{fontSize:19,fontWeight:700,color,wordBreak:"break-word"}}>{value}</div>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:6,minHeight:22}}>
         <div style={{fontSize:13,fontWeight:600,color:delta?TONE[delta.tone]:"#8A97A8"}}>{delta?delta.text:""}</div>
-        <Spark vals={spark} color={color}/>
+        <Spark vals={spark} color={stroke} partial={partial}/>
       </div>
-      {tr&&<div style={{fontSize:12,color:"#8A97A8",marginTop:2}}>{tr} over {spark.length} months</div>}
+      {win&&<div style={{fontSize:12,color:"#8A97A8",marginTop:2}}>{win}</div>}
       {sub&&<div style={{fontSize:12,color:"#8A97A8",marginTop:4,lineHeight:1.35}}>{sub}</div>}
     </div>
   );
@@ -196,8 +257,20 @@ export function ReportsTab({user,bal,initialSection}){
   const inR=(x,a,b)=>a&&x.date>=a&&x.date<=b;
   const cur=an?an.cur:null, prev=an?an.prev:null, snap=an?an.snap:null;
   const nowM=todayStr().slice(0,7);
-  const done=(an?an.monthly:[]).filter(r=>String(r.month).slice(0,7)<nowM).slice(-6); // complete months only, so a half month never looks like a dip
-  const ser=f=>done.map(f);
+  const done=(an?an.monthly:[]).filter(r=>String(r.month).slice(0,7)<nowM).slice(-6); // complete months only, used where a half month would distort an average
+  // The sparklines run to the month we are standing in. It was cut off before, so the line on
+  // every card stopped a month short of the figure printed above it. It is drawn hollow on a
+  // dashed segment instead, which says it is part way through without pretending it is not there.
+  const shown=(an?an.monthly:[]).slice(-6);
+  const isPartial=m=>String(m).slice(0,7)===nowM;
+  const ser=f=>shown.map(f);
+  const winLabel=shown.length>1?`Monthly, ${monLabel(shown[0].month)} to ${monLabel(shown[shown.length-1].month)}`:null;
+  const sparkPartial=shown.length>0&&isPartial(shown[shown.length-1].month);
+  // One sheet per card: the chart of the same months the line shows, then whatever breakdown
+  // that card already had.
+  const chartOf=(f,kind)=>shown.map(r=>({month:String(r.month).slice(0,7),v:f(r),partial:isPartial(r.month)}));
+  const cardSheet=(title,color,totalText,kind,f,rows)=>({title,color,totalText,rows:rows||[],
+    chart:{points:chartOf(f,kind),color,kind}});
   const margin=o=>o&&num(o.invoiced)>0?num(o.gross_profit)/num(o.invoiced)*100:0;
   const aov=o=>o&&num(o.orders)>0?num(o.invoiced)/num(o.orders):0;
   const liquidOf=s=>s?num(s.cash)+num(s.bank)+num(s.petty):0;
@@ -244,8 +317,8 @@ export function ReportsTab({user,bal,initialSection}){
   const slowTypes=typeRows.filter(r=>r.status==="Slow"||r.status==="Slowing");
 
   // ---------- drill-downs ----------
-  const drillSales=()=>({title:"Sales (invoiced)",color:"#8899AA",total:num(cur.invoiced),rows:fSales.map(s=>({label:s.customer_name,sub:`${s.receipt_no} · ${s.date.slice(5)}`,amount:num(s.total)}))});
-  const drillExpenses=()=>({title:"Expenses",color:"#E85B5B",total:num(cur.expenses),rows:fExp.filter(e=>!isDirect(e.category)).map(e=>({label:e.description||e.category,sub:`${e.category} · ${e.date.slice(5)} · ${e.recorded_by?.split(" ")[0]||""}`,amount:num(e.amount)}))});
+  const drillSales=()=>({title:"Sales (invoiced)",color:"#8899AA",totalText:fmtK(num(cur.invoiced)),chart:{points:chartOf(r=>num(r.invoiced),"money"),color:"#4CAF50",kind:"money"},rows:fSales.map(s=>({label:s.customer_name,sub:`${s.receipt_no} · ${s.date.slice(5)}`,amount:num(s.total)}))});
+  const drillExpenses=()=>({title:"Expenses",color:"#E85B5B",totalText:fmtK(num(cur.expenses)),chart:{points:chartOf(r=>num(r.expenses),"money"),color:"#E85B5B",kind:"money"},rows:fExp.filter(e=>!isDirect(e.category)).map(e=>({label:e.description||e.category,sub:`${e.category} · ${e.date.slice(5)} · ${e.recorded_by?.split(" ")[0]||""}`,amount:num(e.amount)}))});
 
   // ---------- one plain sentence per section ----------
   const soWhat=()=>{
@@ -346,7 +419,9 @@ export function ReportsTab({user,bal,initialSection}){
         const ACCT={cash:"Cash",sacco:"Bank",petty:"Petty"};
         const dl=prev=>rs.lastM.abs>0||rs.thisM.abs>0?pctDelta(rs.thisM.abs,rs.lastM.abs,false):null;
         return <>
-          <div style={{marginBottom:10}}><Kpi label="Reconciliation gap" value={fmtK(rs.thisM.abs)} color="#E8A45B" delta={dl()} spark={rs.series.slice(0,5).map(x=>x.abs)} sub={`Net ${rs.thisM.net>=0?"+":"-"}${fmtK(Math.abs(rs.thisM.net))} this month. Bank last reconciled ${since}.`}/></div>
+          <div style={{marginBottom:10}}><Kpi label="Reconciliation gap" value={fmtK(rs.thisM.abs)} color="#E8A45B" delta={dl()} spark={rs.series.map(x=>x.abs)} partial={true} window={`Monthly, ${monLabel(rs.series[0].month)} to ${monLabel(rs.series[rs.series.length-1].month)}`}
+            onClick={()=>setDrill({title:"Reconciliation gap",color:"#E8A45B",totalText:fmtK(rs.thisM.abs),rows:[],
+              chart:{points:rs.series.map(x=>({month:x.month,v:x.abs,partial:x.month===nowM})),color:"#E8A45B",kind:"money"}})} sub={`Net ${rs.thisM.net>=0?"+":"-"}${fmtK(Math.abs(rs.thisM.net))} this month. Bank last reconciled ${since}.`}/></div>
           <More title="Reconciliation history">
             <div style={{overflowX:"auto"}}>
               <table style={{width:"100%",borderCollapse:"collapse",fontSize:13,minWidth:340}}>
@@ -394,10 +469,13 @@ export function ReportsTab({user,bal,initialSection}){
 
   const salesView=()=>(<>
     <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
-      <Kpi label="Sales" value={fmtK(num(cur.invoiced))} color="#4CAF50" delta={prev?pctDelta(cur.invoiced,prev.invoiced):null} spark={ser(r=>num(r.invoiced))} onClick={()=>setDrill(drillSales())}/>
-      <Kpi label="Orders" value={fmt(cur.orders)} color="#F5C000" delta={prev?pctDelta(cur.orders,prev.orders):null} spark={ser(r=>num(r.orders))}/>
-      <Kpi label="Average order" value={fmtK(aov(cur))} color="#8899AA" delta={prev?pctDelta(aov(cur),aov(prev)):null} spark={ser(aov)}/>
-      <Kpi label="Gross margin" value={margin(cur).toFixed(1)+"%"} color="#F5C000" delta={prev?ptsDelta(margin(cur),margin(prev)):null} spark={ser(margin)}/>
+      <Kpi label="Sales" value={fmtK(num(cur.invoiced))} color="#4CAF50" delta={prev?pctDelta(cur.invoiced,prev.invoiced):null} spark={ser(r=>num(r.invoiced))} window={winLabel} partial={sparkPartial} onClick={()=>setDrill(drillSales())}/>
+      <Kpi label="Orders" value={fmt(cur.orders)} color="#F5C000" delta={prev?pctDelta(cur.orders,prev.orders):null} spark={ser(r=>num(r.orders))} window={winLabel} partial={sparkPartial}
+        onClick={()=>setDrill(cardSheet("Orders a month","#F5C000",fmt(cur.orders),"count",r=>num(r.orders)))}/>
+      <Kpi label="Average order" value={fmtK(aov(cur))} color="#8899AA" delta={prev?pctDelta(aov(cur),aov(prev)):null} spark={ser(aov)} window={winLabel} partial={sparkPartial}
+        onClick={()=>setDrill(cardSheet("Average order","#8899AA",fmtK(aov(cur)),"money",aov))}/>
+      <Kpi label="Gross margin" value={margin(cur).toFixed(1)+"%"} color="#F5C000" delta={prev?ptsDelta(margin(cur),margin(prev)):null} spark={ser(margin)} window={winLabel} partial={sparkPartial}
+        onClick={()=>setDrill(cardSheet("Gross margin","#F5C000",margin(cur).toFixed(1)+"%","pct",margin))}/>
     </div>
     {tyErr==="missing"&&<div className="card" style={{color:"#E8A45B",fontSize:14,lineHeight:1.45}}>Product type reports are not installed yet. Run KARU_PRODUCT_TYPES_V1.sql in the Supabase SQL editor, then refresh.</div>}
     {tyErr&&tyErr!=="missing"&&<div className="card" style={{color:"#E8A45B",fontSize:14}}>{tyErr}</div>}
@@ -416,7 +494,12 @@ export function ReportsTab({user,bal,initialSection}){
                   <div style={{fontSize:15,fontWeight:600,color:"#E8E2D4"}}>{r.name}{r.status&&<span style={{marginLeft:8,fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:100,border:`1px solid ${col}`,color:col}}>{r.status}</span>}</div>
                   <div style={{fontSize:12,color:"#8A97A8",marginTop:2}}>{r.c?`${fmt(r.c.units)} unit${num(r.c.units)===1?"":"s"} · KSh ${fmt(r.c.revenue)}`:"No sales in this period"}{d&&<span style={{color:TONE[d.tone],fontWeight:600}}> · {d.text}</span>}</div>
                 </div>
-                <Spark vals={r.series.slice(-8)} color={col}/>
+                {/* These are weekly units, not the monthly series the cards above use. Three
+                    time windows share this screen, so each one says which it is. */}
+                <div style={{flexShrink:0,textAlign:"right"}}>
+                  <Spark vals={r.series.slice(-8)} color={col}/>
+                  <div style={{fontSize:10,color:"#5B6B85",marginTop:2}}>{Math.min(8,r.series.length)} weeks</div>
+                </div>
               </div>
               {pace&&<div style={{fontSize:12,color:"#8A97A8",marginTop:3}}>{pace}</div>}
               {r.name==="Untyped"&&<div style={{fontSize:12,color:"#E8A45B",marginTop:3}}>Tap to give these a type.</div>}
@@ -447,14 +530,16 @@ export function ReportsTab({user,bal,initialSection}){
       <Kpi label="Stock at cost" value={fmtK(stockCost)} color="#F5C000"/>
       <Kpi label="Stock at retail" value={fmtK(stockRetail)} color="#8899AA"/>
       <Kpi label="Profit if all sells" value={fmtK(stockRetail-stockCost)} color="#4CAF50"/>
-      <Kpi label="Losses" value={fmtK(num(cur.losses))} color="#E85B5B" delta={prev?pctDelta(cur.losses,prev.losses,false):null} spark={ser(r=>num(r.losses))}/>
+      <Kpi label="Losses" value={fmtK(num(cur.losses))} color="#E85B5B" delta={prev?pctDelta(cur.losses,prev.losses,false):null} spark={ser(r=>num(r.losses))} window={winLabel} partial={sparkPartial}
+        onClick={()=>setDrill(cardSheet("Losses","#E85B5B",fmtK(num(cur.losses)),"money",r=>num(r.losses)))}/>
     </div>
   </>);
 
   const expensesView=()=>(<>
     <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
-      <Kpi label="Expenses" value={fmtK(num(cur.expenses))} color="#E85B5B" delta={prev?pctDelta(cur.expenses,prev.expenses,false):null} spark={ser(r=>num(r.expenses))} onClick={()=>setDrill(drillExpenses())}/>
-      <Kpi label="Share of sales" value={(num(cur.invoiced)>0?num(cur.expenses)/num(cur.invoiced)*100:0).toFixed(1)+"%"} color="#F5C000" delta={prev?ptsDelta(num(cur.invoiced)>0?num(cur.expenses)/num(cur.invoiced)*100:0,num(prev.invoiced)>0?num(prev.expenses)/num(prev.invoiced)*100:0,false):null} spark={ser(r=>num(r.invoiced)>0?num(r.expenses)/num(r.invoiced)*100:0)}/>
+      <Kpi label="Expenses" value={fmtK(num(cur.expenses))} color="#E85B5B" delta={prev?pctDelta(cur.expenses,prev.expenses,false):null} spark={ser(r=>num(r.expenses))} window={winLabel} partial={sparkPartial} onClick={()=>setDrill(drillExpenses())}/>
+      <Kpi label="Share of sales" value={(num(cur.invoiced)>0?num(cur.expenses)/num(cur.invoiced)*100:0).toFixed(1)+"%"} color="#F5C000" delta={prev?ptsDelta(num(cur.invoiced)>0?num(cur.expenses)/num(cur.invoiced)*100:0,num(prev.invoiced)>0?num(prev.expenses)/num(prev.invoiced)*100:0,false):null} spark={ser(r=>num(r.invoiced)>0?num(r.expenses)/num(r.invoiced)*100:0)} window={winLabel} partial={sparkPartial}
+        onClick={()=>setDrill(cardSheet("Expenses as a share of sales","#F5C000",(num(cur.invoiced)>0?num(cur.expenses)/num(cur.invoiced)*100:0).toFixed(1)+"%","pct",r=>num(r.invoiced)>0?num(r.expenses)/num(r.invoiced)*100:0))}/>
       <Kpi label="Goods transport" value={fmtK(num(cur.direct))} color="#E8A45B" delta={prev?pctDelta(cur.direct,prev.direct,false):null} sub="counted with cost of goods"/>
       <Kpi label="Largest category" value={topCat?fmtK(topCat[1]):"None yet"} color="#8899AA" delta={topCat&&R.pFrom?pctDelta(topCat[1],prevCats[topCat[0]]||0,false):null} sub={topCat?topCat[0]:""}/>
     </div>
@@ -539,11 +624,18 @@ export function ReportsTab({user,bal,initialSection}){
         <div onClick={()=>setDrill(null)} style={{position:"fixed",inset:0,background:"rgba(5,10,31,0.8)",zIndex:150,display:"flex",alignItems:"flex-end",justifyContent:"center"}}>
           <div onClick={e=>e.stopPropagation()} style={{background:"#0A1128",borderTop:`3px solid ${drill.color}`,borderRadius:"16px 16px 0 0",width:"100%",maxWidth:500,maxHeight:"80vh",display:"flex",flexDirection:"column"}}>
             <div style={{padding:"16px 18px",borderBottom:"1px solid #1A2A4A",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-              <div><div style={{fontSize:15,fontWeight:600}}>{drill.title}</div><div style={{fontSize:18,fontWeight:700,color:drill.color,marginTop:2}}>{drill.total<0?"-":""}KSh {Math.abs(drill.total).toLocaleString()}</div></div>
+              <div><div style={{fontSize:15,fontWeight:600}}>{drill.title}</div><div style={{fontSize:18,fontWeight:700,color:drill.color,marginTop:2}}>{drill.totalText!==undefined?drill.totalText:`${drill.total<0?"-":""}KSh ${Math.abs(drill.total).toLocaleString()}`}</div></div>
               <button onClick={()=>setDrill(null)} className="x-close" aria-label="Close">×</button>
             </div>
             <div style={{overflowY:"auto",padding:"8px 18px 24px"}}>
-              {drill.rows.length===0?<div style={{color:"#8A97A8",textAlign:"center",padding:"24px 0",fontSize:14}}>Nothing in this period.</div>:drill.rows.map((r,i)=>(
+              {drill.chart&&<div style={{marginBottom:drill.rows.length?16:4}}>
+                <MonthChart points={drill.chart.points} color={drill.chart.color} kind={drill.chart.kind}/>
+                {drill.chart.points.some(p=>p.partial)&&
+                  <div style={{fontSize:12,color:"#8A97A8",marginTop:6,textAlign:"center"}}>
+                    The hollow point is {monLabel(drill.chart.points[drill.chart.points.length-1].month)}, still running.
+                  </div>}
+              </div>}
+              {drill.rows.length===0?(drill.chart?null:<div style={{color:"#8A97A8",textAlign:"center",padding:"24px 0",fontSize:14}}>Nothing in this period.</div>):drill.rows.map((r,i)=>(
                 <div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",padding:"10px 0",borderBottom:i<drill.rows.length-1?"1px solid #101B36":"none"}}>
                   <div style={{flex:1,minWidth:0,paddingRight:10}}><div style={{fontSize:14,fontWeight:500}}>{r.label}</div>{r.sub&&<div style={{fontSize:13,color:"#8A97A8"}}>{r.sub}</div>}</div>
                   <div style={{fontSize:14,fontWeight:600,color:r.amount<0?"#E85B5B":"#E8E2D4",whiteSpace:"nowrap"}}>{r.amount<0?"-":""}KSh {Math.abs(r.amount).toLocaleString()}</div>

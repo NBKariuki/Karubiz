@@ -5,19 +5,28 @@ import { PriceSheet } from "../screens/PriceSheet";
 import { rollUpByMonth } from "../analytics";
 import { OrdersTab } from "../tabs/OrdersTab";
 
+// Count reasons, one set for stock that is short and one for stock that is over. They used to
+// be free text matched with /theft|damage|lost|broke/i, so a variance explained as "stolen"
+// adjusted the stock and recorded no loss at all. A chosen reason cannot miss.
+const SHORT_REASONS=["Damaged","Theft","Unrecorded sale","Display or personal use","Miscount"];
+const OVER_REASONS=["Miscount","Delivery not recorded","Customer return not recorded","Cancelled sale not reversed"];
+const LOSS_KIND={Damaged:"damage",Theft:"theft"};
+const reasonsFor=diff=>diff<0?SHORT_REASONS:OVER_REASONS;
+// A reason chosen while the count was short must not survive the count being changed to over.
+const reasonOf=(diff,r)=>reasonsFor(diff).includes(r)?r:"";
+
 export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
   const [section,setSection]=useState(initialSection||"orders"); // stock | orders | count
   const [stockView,setStockView]=useState("items"); const [stockQ,setStockQ]=useState(""); const [itemOpen,setItemOpen]=useState({}); const [noPriceOnly,setNoPriceOnly]=useState(false);
   const [purch,setPurch]=useState(null); const [purchErr,setPurchErr]=useState("");
   const [openPurch,setOpenPurch]=useState(null); const [logOpen,setLogOpen]=useState({});
   const [priceOn,setPriceOn]=useState(null); const [priceSaving,setPriceSaving]=useState(false); const [timelines,setTimelines]=useState({});
-  const [takeCounts,setTakeCounts]=useState({}); const [takeReasons,setTakeReasons]=useState({}); const [takeNotes,setTakeNotes]=useState(""); const [takeSaving,setTakeSaving]=useState(false); const [takeStaff,setTakeStaff]=useState(defStaff(user));
+  const [takeCounts,setTakeCounts]=useState({}); const [takeReasons,setTakeReasons]=useState({}); const [takeDetail,setTakeDetail]=useState({}); const [takeNotes,setTakeNotes]=useState(""); const [takeSaving,setTakeSaving]=useState(false); const [takeStaff,setTakeStaff]=useState(defStaff(user));
   const [trips,setTrips]=useState([]); const [stock,setStock]=useState([]);
   const [loading,setLoading]=useState(true); const [editItem,setEditItem]=useState(null);
   const [editVals,setEditVals]=useState({}); const [editReason,setEditReason]=useState("");
   const [editStaff,setEditStaff]=useState(defStaff(user)); const lockStaff=defStaff(user);
   const [saving,setSaving]=useState(false); const [err,setErr]=useState("");
-  const [adjItem,setAdjItem]=useState(null); const [adjQty,setAdjQty]=useState(1); const [adjReason,setAdjReason]=useState("Damaged"); const [adjNotes,setAdjNotes]=useState(""); const [adjStaff,setAdjStaff]=useState(defStaff(user));
 
   useEffect(()=>{loadAll();},[]);
   const loadAll=async()=>{
@@ -88,24 +97,6 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
     setSaving(false);
   };
 
-  const doAdjust=async()=>{
-    const q=Number(adjQty); const avail=adjItem.qty_in-adjItem.qty_sold-(adjItem.qty_adjusted||0);
-    if(!q||q<1){alert("Enter quantity.");return;} if(q>avail){alert(`Only ${avail} available.`);return;}
-    setSaving(true);
-    try{
-      await sb.post("karu_adjustments",{stock_id:adjItem.id,item_name:adjItem.name,trip_no:adjItem.trip_no,qty:q,reason:adjReason,notes:adjNotes,recorded_by:adjStaff,date:todayStr()});
-      await sb.patch("karu_stock",adjItem.id,{qty_adjusted:(adjItem.qty_adjusted||0)+q});
-      const lossKinds={Theft:"theft",Damaged:"damage"};
-      if(lossKinds[adjReason]){
-        const costVal=q*Number(adjItem.unit_cost||0); const retailVal=q*Number(adjItem.selling_price||0);
-        await sb.post("karu_losses",{date:todayStr(),kind:lossKinds[adjReason],item_name:adjItem.name,stock_id:adjItem.id,qty:q,cost_value:costVal,retail_value:retailVal,description:adjNotes,recorded_by:adjStaff});
-      }
-      await logAudit({trip_no:adjItem.trip_no,record_id:adjItem.id,action:"adjust",field_changed:adjItem.name,old_value:String(avail),new_value:String(avail-q),reason:`${adjReason}${adjNotes?" · "+adjNotes:""}`,changed_by:adjStaff});
-      setAdjItem(null); setAdjQty(1); setAdjNotes("");
-      await loadAll();
-    }catch(e){alert("Failed: "+e.message);}
-    setSaving(false);
-  };
 
 
 
@@ -185,8 +176,9 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
     for(const s of liveStock){
       const sys=s.available; const cntRaw=takeCounts[s.id]; const cnt=cntRaw===undefined||cntRaw===""?sys:Number(cntRaw);
       sysVal+=sys*s.unit_cost; cntVal+=cnt*s.unit_cost;
-      if(cnt!==sys){ varCount++; if(!(takeReasons[s.id]||"").trim()){ alert(`Enter a reason for ${s.name} (system ${sys}, counted ${cnt}).`); return; } }
-      lines.push({stock_id:s.id,name:s.name,system_qty:sys,counted_qty:cnt,unit_cost:s.unit_cost,reason:cnt!==sys?takeReasons[s.id]:""});
+      const rsn=cnt!==sys?reasonOf(cnt-sys,takeReasons[s.id]):"";
+      if(cnt!==sys){ varCount++; if(!rsn){ alert(`Choose a reason for ${s.name} (system ${sys}, counted ${cnt}).`); return; } }
+      lines.push({stock_id:s.id,name:s.name,system_qty:sys,counted_qty:cnt,unit_cost:s.unit_cost,reason:rsn,detail:(takeDetail[s.id]||"").trim()});
     }
     setTakeSaving(true);
     try{
@@ -197,16 +189,17 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
           const s=stock.find(x=>x.id===ln.stock_id);
           const newAdj=(s.qty_adjusted||0)+diff;
           await sb.patch("karu_stock",ln.stock_id,{qty_adjusted:newAdj});
-          await sb.post("karu_adjustments",{stock_id:ln.stock_id,item_name:ln.name,trip_no:s.trip_no,qty:Math.abs(diff),reason:`Stock take: ${ln.reason}`,notes:`Count ${ln.counted_qty} vs system ${ln.system_qty}`,recorded_by:takeStaff,date:todayStr()});
-          // If it's a loss reason and shrinkage, record the loss value too
-          if(diff>0 && /theft|damage|lost|broke/i.test(ln.reason)){
-            await sb.post("karu_losses",{date:todayStr(),kind:"stocktake",item_name:ln.name,stock_id:ln.stock_id,qty:diff,cost_value:diff*ln.unit_cost,retail_value:diff*(s.selling_price||0),description:`Stock take: ${ln.reason}`,recorded_by:takeStaff});
+          await sb.post("karu_adjustments",{stock_id:ln.stock_id,item_name:ln.name,trip_no:s.trip_no,qty:Math.abs(diff),reason:`Stock take: ${ln.reason}`,notes:`Count ${ln.counted_qty} vs system ${ln.system_qty}${ln.detail?" · "+ln.detail:""}`,recorded_by:takeStaff,date:todayStr()});
+          // Damaged and Theft are losses and carry their own kind. This used to be a regex
+          // over free text filed under the kind "stocktake", so "stolen" recorded nothing.
+          if(diff>0 && LOSS_KIND[ln.reason]){
+            await sb.post("karu_losses",{date:todayStr(),kind:LOSS_KIND[ln.reason],item_name:ln.name,stock_id:ln.stock_id,qty:diff,cost_value:diff*ln.unit_cost,retail_value:diff*(s.selling_price||0),description:`Stock take: ${ln.reason}${ln.detail?" · "+ln.detail:""}`,recorded_by:takeStaff});
           }
         }
       }
       await sb.post("karu_stocktakes",{date:todayStr(),system_value:Math.round(sysVal),counted_value:Math.round(cntVal),variance:Math.round(cntVal-sysVal),items_counted:lines.length,items_with_variance:varCount,lines,notes:takeNotes,done_by:takeStaff});
       await logAudit({trip_no:null,record_id:null,action:"stock_take",field_changed:"inventory",old_value:`system ${Math.round(sysVal)}`,new_value:`counted ${Math.round(cntVal)}`,reason:`${varCount} discrepancies · ${takeNotes||"routine count"}`,changed_by:takeStaff});
-      setTakeCounts({}); setTakeReasons({}); setTakeNotes(""); setSection("stock");
+      setTakeCounts({}); setTakeReasons({}); setTakeDetail({}); setTakeNotes(""); setSection("stock");
       await loadAll();
       alert(`Stock take saved. ${varCount} discrepanc${varCount===1?"y":"ies"} reconciled. Stock now matches your count.`);
     }catch(e){alert("Failed: "+e.message);}
@@ -223,23 +216,6 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
   // hooks than last time and throws. Pressing Write off used to take the whole tab down.
   useEffect(()=>{ if(stockView==="purchases") loadPurchases(); },[stockView]);
 
-  if(adjItem) return (
-    <div>
-      <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16}}>
-        <button className="btn-g" onClick={()=>{setAdjItem(null);setAdjNotes("");}}>Cancel</button>
-        <div style={{fontSize:17,fontWeight:600}}>Stock Adjustment</div>
-      </div>
-      <div style={{background:"#0A1128",border:"1px solid rgba(232,164,91,0.3)",borderRadius:8,padding:12,marginBottom:14,fontSize:14,color:"#8899AA"}}>
-        <strong style={{color:"#E8E2D4"}}>{adjItem.name}</strong> · {adjItem.trip_no} · {adjItem.qty_in-adjItem.qty_sold-(adjItem.qty_adjusted||0)} available
-      </div>
-      <div className="field"><label>Reason</label><div className="tog">{["Damaged","Display","Personal use","Theft","Other"].map(r=><button key={r} className={`tog-btn${adjReason===r?" on":""}`} onClick={()=>setAdjReason(r)} style={{fontSize:14}}>{r}</button>)}</div></div>
-      <div className="field"><label>Quantity</label><input type="number" value={adjQty} min={1} onChange={e=>setAdjQty(e.target.value)}/></div>
-      {["Theft","Damaged"].includes(adjReason)&&<div style={{background:"rgba(232,91,91,0.08)",border:"1px solid rgba(232,91,91,0.3)",borderRadius:8,padding:10,marginBottom:12,fontSize:14,color:"#E85B5B"}}>Recorded as a loss · Cost: {fmtK(Number(adjQty||1)*Number(adjItem.unit_cost||0))} · Retail: {fmtK(Number(adjQty||1)*Number(adjItem.selling_price||0))}</div>}
-      <div className="field"><label>Notes (optional)</label><input value={adjNotes} onChange={e=>setAdjNotes(e.target.value)} placeholder="e.g. Customer walked out, CCTV checked"/></div>
-      <div className="field"><label>Recorded by</label><div className="tog">{STAFF.map(s=><button key={s} className={`tog-btn${adjStaff===s?" on":""}`} onClick={()=>setAdjStaff(s)}>{s.split(" ")[0]}</button>)}</div></div>
-      <button className="btn-y" onClick={doAdjust} disabled={saving} style={{width:"100%",padding:14}}>{saving?"Saving...":["Theft","Damaged"].includes(adjReason)?"Record Loss":"Remove from Stock"}</button>
-    </div>
-  );
 
   if(editItem) return (
     <div>
@@ -472,16 +448,29 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
                     <div><input className="plain" type="number" value={takeCounts[s.id]===undefined?"":takeCounts[s.id]} onChange={e=>setTakeCounts(x=>({...x,[s.id]:e.target.value}))} placeholder={String(s.available)} style={{width:"100%",background:"transparent",border:"none",borderBottom:`2px solid ${diff!==0?(diff<0?"#E85B5B":"#4CAF50"):"#5B73A3"}`,borderRadius:0,padding:"6px 2px",fontSize:16,textAlign:"center"}}/></div>
                     <div className="num" style={{fontSize:15,fontWeight:600,color:diff===0?"#5B6B85":diff<0?"#E85B5B":"#4CAF50"}}>{diff===0?"·":(diff>0?"+":"")+diff}</div>
                   </div>
-                  {/* A count short of the shelf is reconciled by the stock take. A write off is
-                      the other case: goods you still have but can no longer sell. Damage and
-                      theft reach karu_losses from here, which a stock take does not do.
-                      It is gated on the adjust right alone. It used to sit behind priceLocked,
-                      which meant priced stock on a locked trip could never be written off. */}
-                  {(diff!==0||can(user,"adjust"))&&<div className="tbl-x">
-                    {diff!==0&&<><div style={{fontSize:13,color:diff<0?"#E85B5B":"#4CAF50",marginBottom:4}}>{diff<0?`Short by ${Math.abs(diff)} · loss ${fmtK(Math.abs(diff)*s.unit_cost)}`:`Found ${diff} more`}</div><input value={takeReasons[s.id]||""} onChange={e=>setTakeReasons(x=>({...x,[s.id]:e.target.value}))} placeholder="Reason (damaged, miscount, theft, unrecorded sale...)" style={{width:"100%",background:"transparent",border:"none",borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"8px 2px",fontSize:14,color:"#FFFFFF"}}/></>}
-                    {can(user,"adjust")&&<button className="btn-g" onClick={()=>{setAdjItem(s);setAdjQty(1);}}
-                      style={{marginTop:diff!==0?9:0,fontSize:13,padding:"5px 11px"}}>Write off</button>}
-                  </div>}
+                  {/* Nothing is written off by pressing anything here. A row only changes when
+                      its count differs from the shelf, and then it asks why, with the reasons
+                      that can apply in that direction. Damaged and Theft also record the loss. */}
+                  {diff!==0&&(()=>{
+                    const rsn=reasonOf(diff,takeReasons[s.id]);
+                    const lossKind=diff<0?LOSS_KIND[rsn]:null;
+                    return <div className="tbl-x">
+                      <div style={{fontSize:13,color:diff<0?"#E85B5B":"#4CAF50",marginBottom:6}}>
+                        {diff<0?`Short by ${Math.abs(diff)} · value ${fmtK(Math.abs(diff)*s.unit_cost)}`:`Found ${diff} more`}
+                      </div>
+                      <div className="tog" style={{flexWrap:"wrap"}}>
+                        {reasonsFor(diff).map(r=>(
+                          <button key={r} className={`tog-btn${rsn===r?" on":""}`} style={{fontSize:13}}
+                            onClick={()=>setTakeReasons(x=>({...x,[s.id]:r}))}>{r}</button>))}
+                      </div>
+                      {rsn&&<input value={takeDetail[s.id]||""} onChange={e=>setTakeDetail(x=>({...x,[s.id]:e.target.value}))}
+                        placeholder="Detail (optional)" style={{width:"100%",background:"transparent",border:"none",
+                        borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"8px 2px",fontSize:14,color:"#FFFFFF",marginTop:8}}/>}
+                      {lossKind&&<div style={{marginTop:8,fontSize:13,color:"#E85B5B"}}>
+                        Recorded as a loss · Cost {fmtK(Math.abs(diff)*Number(s.unit_cost||0))} · Retail {fmtK(Math.abs(diff)*Number(s.selling_price||0))}
+                      </div>}
+                    </div>;
+                  })()}
                 </div>);
               }))}
             </div>);
