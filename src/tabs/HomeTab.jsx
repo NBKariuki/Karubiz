@@ -118,7 +118,7 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
       if(low.length) L.push({k:"low",w:70,text:`${low.slice(0,3).join(", ")}: under 3 weeks of stock.`,go:()=>goReports("sales")});
       const c=ok(cur), pv=ok(prev);
       if(c&&pv&&num(c.invoiced)>0&&num(pv.invoiced)>0){ const mc=num(c.gross_profit)/num(c.invoiced)*100, mp=num(pv.gross_profit)/num(pv.invoiced)*100; if(mc<mp-3) L.push({k:"margin",w:35,text:`Margin is down ${(mp-mc).toFixed(1)} points on the same days last month.`,go:()=>goReports("sales")}); }
-      if(live) setLines([...L].sort((a,b)=>(b.w||0)-(a.w||0)).slice(0,3));
+      if(live) setLines([...L].sort((a,b)=>(b.w||0)-(a.w||0)).slice(0,5));
     })();
     return ()=>{live=false;};
   },[tick]);
@@ -210,6 +210,10 @@ export function HomeTab({user,tick,onOwed,onSupplierOwed,goReports}){
               <span style={{fontSize:14,color:l.hot?"#E8E2D4":"#C2CBD6",lineHeight:1.4}}>{l.text}</span>
             </div>))}
         </div>)}
+      {/* The floating New Sale and History buttons are fixed about 84px up from the bottom and
+          stand roughly 98px tall, so scrolled to the end they sat over the last card. This is
+          the room they need. Home is the only tab that carries them. */}
+      <div aria-hidden="true" style={{height:130}}/>
     </div>
   );
 }

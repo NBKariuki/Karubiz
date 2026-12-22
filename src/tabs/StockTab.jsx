@@ -156,8 +156,8 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
                     <div style={{fontSize:13,color:"#8A97A8",marginTop:2}}>{b.available} left of {b.qty_in} · Cost {Number(b.unit_cost).toLocaleString()} · {Number(b.selling_price)>0?`Sell ${Number(b.selling_price).toLocaleString()}`:<span style={{color:"#E8A45B"}}>No price set</span>}</div>
                   </div>
                   <div style={{display:"flex",gap:6,flexShrink:0}}>
-                    {can(user,"adjust")&&!priceLocked(b)&&<button className="btn-g" onClick={()=>{setAdjItem(b);setAdjQty(1);}}
-                      style={{fontSize:13,padding:"5px 11px"}}>Write off</button>}
+                    {/* Writing stock off is an adjustment and it now lives in Count, where
+                        stock is being checked against the shelf. Items only shows what is here. */}
                     {/* Reversing the purchase is the ordinary way to fix a wrong cost, but it
                         refuses once anything has sold. Correct is offered only in that case,
                         which is the one it alone can answer. */}
@@ -166,9 +166,12 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
                         style={{fontSize:13,padding:"5px 11px",borderColor:"rgba(232,91,91,0.3)",color:"#E85B5B"}}>Correct</button>}
                   </div>
                 </div>))}
-              {(()=>{ const ok=r.batches.filter(b=>!priceLocked(b)); return ok.length&&can(user,"adjust")?(
+              {/* Repricing from here was a back door into stock that is meant only to be read.
+                  The one case left is stock that has no price at all, which cannot be sold
+                  until it gets one. Changing a price that exists is done at receipt. */}
+              {(()=>{ const ok=r.batches.filter(b=>!priceLocked(b)); return ok.length&&can(user,"adjust")&&r.allNoPrice?(
                 <button className="btn-g" onClick={()=>setPriceOn({name:r.name,rows:ok})}
-                  style={{marginTop:9,fontSize:13,padding:"6px 12px"}}>{r.allNoPrice?"Set the price":"Change the price"}</button>
+                  style={{marginTop:9,fontSize:13,padding:"6px 12px"}}>Set the price</button>
               ):null; })()}
             </div>}
           </div>);
@@ -214,6 +217,11 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
 
   const totalSV=stock.reduce((s,i)=>s+((i.qty_in-i.qty_sold-(i.qty_adjusted||0))*i.unit_cost),0);
   const totalU=stock.reduce((s,i)=>s+(i.qty_in-i.qty_sold-(i.qty_adjusted||0)),0);
+
+  // This hook has to run on every render. Below it the component returns early for the
+  // adjustment and correction forms, and a hook after those returns means React sees fewer
+  // hooks than last time and throws. Pressing Write off used to take the whole tab down.
+  useEffect(()=>{ if(stockView==="purchases") loadPurchases(); },[stockView]);
 
   if(adjItem) return (
     <div>
@@ -271,7 +279,6 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
       catch(e){ setTimelines(m=>({...m,[no]:[]})); console.error(e); }
     }
   };
-  useEffect(()=>{ if(stockView==="purchases") loadPurchases(); },[stockView]);
 
   // One trip, with everything you can do to it: price the items, adjust, edit, add forgotten
   // items, lock. It used to be a view of its own. It now sits inside the purchase it belongs to.
@@ -465,7 +472,16 @@ export function StockTab({user,onMoney,initialSection,initialOrderFilter}){
                     <div><input className="plain" type="number" value={takeCounts[s.id]===undefined?"":takeCounts[s.id]} onChange={e=>setTakeCounts(x=>({...x,[s.id]:e.target.value}))} placeholder={String(s.available)} style={{width:"100%",background:"transparent",border:"none",borderBottom:`2px solid ${diff!==0?(diff<0?"#E85B5B":"#4CAF50"):"#5B73A3"}`,borderRadius:0,padding:"6px 2px",fontSize:16,textAlign:"center"}}/></div>
                     <div className="num" style={{fontSize:15,fontWeight:600,color:diff===0?"#5B6B85":diff<0?"#E85B5B":"#4CAF50"}}>{diff===0?"·":(diff>0?"+":"")+diff}</div>
                   </div>
-                  {diff!==0&&<div className="tbl-x"><div style={{fontSize:13,color:diff<0?"#E85B5B":"#4CAF50",marginBottom:4}}>{diff<0?`Short by ${Math.abs(diff)} · loss ${fmtK(Math.abs(diff)*s.unit_cost)}`:`Found ${diff} more`}</div><input value={takeReasons[s.id]||""} onChange={e=>setTakeReasons(x=>({...x,[s.id]:e.target.value}))} placeholder="Reason (damaged, miscount, theft, unrecorded sale...)" style={{width:"100%",background:"transparent",border:"none",borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"8px 2px",fontSize:14,color:"#FFFFFF"}}/></div>}
+                  {/* A count short of the shelf is reconciled by the stock take. A write off is
+                      the other case: goods you still have but can no longer sell. Damage and
+                      theft reach karu_losses from here, which a stock take does not do.
+                      It is gated on the adjust right alone. It used to sit behind priceLocked,
+                      which meant priced stock on a locked trip could never be written off. */}
+                  {(diff!==0||can(user,"adjust"))&&<div className="tbl-x">
+                    {diff!==0&&<><div style={{fontSize:13,color:diff<0?"#E85B5B":"#4CAF50",marginBottom:4}}>{diff<0?`Short by ${Math.abs(diff)} · loss ${fmtK(Math.abs(diff)*s.unit_cost)}`:`Found ${diff} more`}</div><input value={takeReasons[s.id]||""} onChange={e=>setTakeReasons(x=>({...x,[s.id]:e.target.value}))} placeholder="Reason (damaged, miscount, theft, unrecorded sale...)" style={{width:"100%",background:"transparent",border:"none",borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"8px 2px",fontSize:14,color:"#FFFFFF"}}/></>}
+                    {can(user,"adjust")&&<button className="btn-g" onClick={()=>{setAdjItem(s);setAdjQty(1);}}
+                      style={{marginTop:diff!==0?9:0,fontSize:13,padding:"5px 11px"}}>Write off</button>}
+                  </div>}
                 </div>);
               }))}
             </div>);

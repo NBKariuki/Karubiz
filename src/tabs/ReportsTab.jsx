@@ -308,32 +308,8 @@ export function ReportsTab({user,bal,initialSection}){
           <div style={{fontSize:12,color:"#8899AA",lineHeight:1.45}}>{bad} {bad===1?"entry does":"entries do"} not add up, {fmtK(Math.abs(num(h.bad_amount)))} in total. Run the query in KARU_PAIRED_LEDGER_V1.sql against karu_v_ledger_health to see which.</div>
         </div>;
       })()}
-      {(()=>{
-        const rs=reconSummary(an.rec,todayStr()); if(!rs.count) return null;
-        const sg=n=>(n>0?"+":n<0?"-":"")+fmt(Math.abs(n));
-        const ds=rs.daysSince("sacco"); const since=ds===null?"never":ds===0?"today":`${ds} day${ds===1?"":"s"} ago`;
-        const ACCT={cash:"Cash",sacco:"Bank",petty:"Petty"};
-        const dl=prev=>rs.lastM.abs>0||rs.thisM.abs>0?pctDelta(rs.thisM.abs,rs.lastM.abs,false):null;
-        return <>
-          <div style={{marginBottom:10}}><Kpi label="Reconciliation gap" value={fmtK(rs.thisM.abs)} color="#E8A45B" delta={dl()} spark={rs.series.slice(0,5).map(x=>x.abs)} sub={`Net ${rs.thisM.net>=0?"+":"-"}${fmtK(Math.abs(rs.thisM.net))} this month. Bank last reconciled ${since}.`}/></div>
-          <More title="Reconciliation history">
-            <div style={{overflowX:"auto"}}>
-              <table style={{width:"100%",borderCollapse:"collapse",fontSize:13,minWidth:340}}>
-                <thead><tr>{["Month","Cash","Bank","Petty","Net"].map(h=><th key={h} style={{textAlign:h==="Month"?"left":"right",padding:"4px 4px 8px",color:"#AEB9C7",fontWeight:600,borderBottom:"1px solid #1A2A4A"}}>{h}</th>)}</tr></thead>
-                <tbody>{[...rs.series].reverse().map(r=>(
-                  <tr key={r.month} style={{borderBottom:"1px solid #0F1A3A"}}>
-                    <td style={{padding:"7px 4px",color:"#E8E2D4"}}>{r.month}</td>
-                    {[r.cash,r.sacco,r.petty,r.net].map((v,i)=><td key={i} style={{textAlign:"right",padding:"7px 4px",color:v===0?"#8A97A8":i===3?"#F5C000":"#E8E2D4",fontWeight:i===3?600:400}}>{v===0?"0":sg(v)}</td>)}
-                  </tr>))}</tbody>
-              </table>
-            </div>
-            <div style={{fontSize:13,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.05em",margin:"14px 0 4px"}}>What the gaps were for</div>
-            {Object.entries(rs.causes).sort(([,a],[,b])=>Math.abs(b)-Math.abs(a)).map(([c,v])=><Row key={c} label={c==="none"?"No cause recorded":causeLabel(c)} value={(v>0?"+":v<0?"-":"")+fmtK(Math.abs(v))} color={c==="none"?"#E8A45B":undefined}/>)}
-            <div style={{fontSize:13,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.05em",margin:"14px 0 4px"}}>Recent</div>
-            {rs.recent.map((r,i)=><Row key={i} label={`${ACCT[r.account]||r.account} · ${String(r.date||r.created_at||"").slice(5,10)}`} sub={[String(r.ref||"").startsWith("cause:")?causeLabel(String(r.ref).slice(6)):null,(String(r.description||"").match(/^Reconciliation(?: \([^)]*\))?:?\s*(.*)$/)||[])[1]].filter(Boolean).join(": ")} value={(num(r.amount)>0?"+":"-")+fmtK(Math.abs(num(r.amount)))} color={num(r.amount)>0?"#4CAF50":"#E85B5B"}/>)}
-          </More>
-        </>;
-      })()}
+      {/* Order on this tab follows how the month is actually read: where the months stand,
+          then whether this one covers its overheads, then whether the books agree. */}
       {(()=>{
         const T=todayStr(), bk=breakEven(an.monthly,T); if(!bk.be) return null;
         const [yy,mm,dd]=T.split("-").map(Number), left=daysIn(yy,mm)-dd+1;
@@ -360,6 +336,32 @@ export function ReportsTab({user,bal,initialSection}){
               <div style={{fontSize:13,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.05em",margin:"14px 0 4px"}}>Where overhead goes</div>
               {top.map(([c,v])=><Row key={c} label={c} value={fmtK(v/bk.months)}/>)}
             </>}
+          </More>
+        </>;
+      })()}
+      {(()=>{
+        const rs=reconSummary(an.rec,todayStr()); if(!rs.count) return null;
+        const sg=n=>(n>0?"+":n<0?"-":"")+fmt(Math.abs(n));
+        const ds=rs.daysSince("sacco"); const since=ds===null?"never":ds===0?"today":`${ds} day${ds===1?"":"s"} ago`;
+        const ACCT={cash:"Cash",sacco:"Bank",petty:"Petty"};
+        const dl=prev=>rs.lastM.abs>0||rs.thisM.abs>0?pctDelta(rs.thisM.abs,rs.lastM.abs,false):null;
+        return <>
+          <div style={{marginBottom:10}}><Kpi label="Reconciliation gap" value={fmtK(rs.thisM.abs)} color="#E8A45B" delta={dl()} spark={rs.series.slice(0,5).map(x=>x.abs)} sub={`Net ${rs.thisM.net>=0?"+":"-"}${fmtK(Math.abs(rs.thisM.net))} this month. Bank last reconciled ${since}.`}/></div>
+          <More title="Reconciliation history">
+            <div style={{overflowX:"auto"}}>
+              <table style={{width:"100%",borderCollapse:"collapse",fontSize:13,minWidth:340}}>
+                <thead><tr>{["Month","Cash","Bank","Petty","Net"].map(h=><th key={h} style={{textAlign:h==="Month"?"left":"right",padding:"4px 4px 8px",color:"#AEB9C7",fontWeight:600,borderBottom:"1px solid #1A2A4A"}}>{h}</th>)}</tr></thead>
+                <tbody>{[...rs.series].reverse().map(r=>(
+                  <tr key={r.month} style={{borderBottom:"1px solid #0F1A3A"}}>
+                    <td style={{padding:"7px 4px",color:"#E8E2D4"}}>{r.month}</td>
+                    {[r.cash,r.sacco,r.petty,r.net].map((v,i)=><td key={i} style={{textAlign:"right",padding:"7px 4px",color:v===0?"#8A97A8":i===3?"#F5C000":"#E8E2D4",fontWeight:i===3?600:400}}>{v===0?"0":sg(v)}</td>)}
+                  </tr>))}</tbody>
+              </table>
+            </div>
+            <div style={{fontSize:13,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.05em",margin:"14px 0 4px"}}>What the gaps were for</div>
+            {Object.entries(rs.causes).sort(([,a],[,b])=>Math.abs(b)-Math.abs(a)).map(([c,v])=><Row key={c} label={c==="none"?"No cause recorded":causeLabel(c)} value={(v>0?"+":v<0?"-":"")+fmtK(Math.abs(v))} color={c==="none"?"#E8A45B":undefined}/>)}
+            <div style={{fontSize:13,color:"#AEB9C7",textTransform:"uppercase",letterSpacing:"0.05em",margin:"14px 0 4px"}}>Recent</div>
+            {rs.recent.map((r,i)=><Row key={i} label={`${ACCT[r.account]||r.account} · ${String(r.date||r.created_at||"").slice(5,10)}`} sub={[String(r.ref||"").startsWith("cause:")?causeLabel(String(r.ref).slice(6)):null,(String(r.description||"").match(/^Reconciliation(?: \([^)]*\))?:?\s*(.*)$/)||[])[1]].filter(Boolean).join(": ")} value={(num(r.amount)>0?"+":"-")+fmtK(Math.abs(num(r.amount)))} color={num(r.amount)>0?"#4CAF50":"#E85B5B"}/>)}
           </More>
         </>;
       })()}
