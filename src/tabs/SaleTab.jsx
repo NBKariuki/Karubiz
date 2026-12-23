@@ -25,14 +25,13 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
   const [addPayAmt,setAddPayAmt]=useState(""); const [addPayMethod,setAddPayMethod]=useState("mpesa");
   const [addPayCode,setAddPayCode]=useState(""); const [addPayNotes,setAddPayNotes]=useState("");
   const [addPayStaff,setAddPayStaff]=useState(defStaff(user)); const [addPaySaving,setAddPaySaving]=useState(false);
-  const [addPayAdj,setAddPayAdj]=useState(""); const [showAdj,setShowAdj]=useState(false);
   const [showPending,setShowPending]=useState(false);
   const [showHistory,setShowHistory]=useState(false);
   const [histSales,setHistSales]=useState([]); const [voidSale,setVoidSale]=useState(null);
   const [histOpen,setHistOpen]=useState({}); // keys: day/month/year expansion
   const [voidReason,setVoidReason]=useState(""); const [voidStaff,setVoidStaff]=useState(defStaff(user)); const [voiding,setVoiding]=useState(false);
   const [custCredit,setCustCredit]=useState(0); const [useCredit,setUseCredit]=useState(false);
-  const [exchSale,setExchSale]=useState(null); const [exchItems,setExchItems]=useState([]); const [exchStaff,setExchStaff]=useState(defStaff(user)); const [exchReason,setExchReason]=useState(""); const [exchSaving,setExchSaving]=useState(false); const [exchErr,setExchErr]=useState("");
+  const [exchSale,setExchSale]=useState(null); const [exchMode,setExchMode]=useState("items"); const [exchItems,setExchItems]=useState([]); const [exchStaff,setExchStaff]=useState(defStaff(user)); const [exchReason,setExchReason]=useState(""); const [exchSaving,setExchSaving]=useState(false); const [exchErr,setExchErr]=useState("");
   const [histQ,setHistQ]=useState("");
   // The Home page and the floating buttons open these views.
   useImperativeHandle(ref,()=>({
@@ -171,9 +170,11 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
 
   const addPaymentToSale=async()=>{
     if(!addPayAmt||Number(addPayAmt)<=0){alert("Enter a valid amount.");return;}
-    const adj=Number(addPayAdj||0); // price adjustment: negative reduces total (discount), positive raises it
-    const newTotal=Number(addPaySale.total)+adj;
-    const balNow=Math.max(0,newTotal-Number(addPaySale.amount_paid||0));
+    // Nothing on this screen moves the total any more. A price that has to change goes through
+    // the editor, which moves the goods with it. adj stays 0 so karu_add_payment keeps its
+    // signature and the sales already carrying an adjustment still read back correctly.
+    const adj=0;
+    const balNow=Math.max(0,Number(addPaySale.total)-Number(addPaySale.amount_paid||0));
     if(Number(addPayAmt)>balNow+0.5){alert(`That's more than the balance owed (${fmtK(balNow)}).`);return;}
     if(addPayMethod==="mpesa"&&!addPayCode.trim()){alert("M-Pesa code required.");return;}
     setAddPaySaving(true);
@@ -181,7 +182,7 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
       // One database call: payment, sale update, money entry and audit succeed or fail together.
       const r=await sb.rpc("karu_add_payment",{p:{id:addPaySale.id,amount:Number(addPayAmt),method:addPayMethod,code:addPayCode,by:addPayStaff,notes:addPayNotes,adj}});
       if(onMoney) onMoney();
-      setAddPaySale(null);setAddPayAmt("");setAddPayCode("");setAddPayNotes("");setAddPayAdj("");setShowAdj(false);
+      setAddPaySale(null);setAddPayAmt("");setAddPayCode("");setAddPayNotes("");
       await loadPendingSales();
       alert(r&&r.cleared?"Fully paid. Account cleared.":"Payment recorded. Balance: "+fmtK(Number(r&&r.balance||0)));
     }catch(e){alert(/PGRST202|Could not find the function/.test(e.message)?"Update needed: run KARU_SALE_FLOW_V2.sql in Supabase.":"Failed: "+errMsg(e));}
@@ -209,8 +210,8 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
     return withinWindow(s.created_at); // closed -> 24h window
   };
 
-  const startExchange=(s)=>{
-    setExchSale(s);
+  const startExchange=(s,mode)=>{
+    setExchSale(s); setExchMode(mode||"items");
     setExchItems((s.items||[]).map((it,i)=>({id:Date.now()+i,name:it.name,qty:Number(it.qty)||1,price:String(it.price),quote:String(it.list_price||"")})));
     setExchStaff(user.full_name); setExchReason(""); setExchErr(""); setShowHistory(false);
   };
@@ -231,11 +232,24 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
       const r=await sb.rpc("karu_exchange_sale",{p:{id:s.id,reason:exchReason,by:exchStaff,items:vi.map(i=>({name:i.name,qty:Number(i.qty)||1,price:Number(i.price),...(Number(i.quote)>Number(i.price)?{list_price:Number(i.quote)}:{})}))}});
       await loadStock(); await loadPendingSales();
       setExchSale(null);
+      // The payment form was holding the sale as it looked before the change. Drop it and land
+      // back on the list, which has just been reloaded with the new balance.
+      setAddPaySale(null);
       if(r&&r.short&&r.short.length) alert("Stock was short for: "+r.short.map(x=>`${x.name} (${x.missing})`).join(", ")+". Check the Stock tab.");
       const credit=Number(r&&r.credit||0), newBal=Number(r&&r.balance||0);
       alert(credit>0?`Exchange done. Store credit of ${fmtK(credit)} recorded for ${s.customer_name}.`:newBal>0?`Exchange done. New balance: ${fmtK(newBal)}.`:"Exchange done. Fully settled.");
     }catch(e){setExchErr(/PGRST202|Could not find the function/.test(e.message)?"Update needed: run KARU_SALE_FLOW_V2.sql in Supabase.":"Failed: "+errMsg(e));}
     setExchSaving(false);
+  };
+
+  // The lines on a receipt add up to the total minus any price adjustment, because the
+  // adjustment was folded into the total when it was taken. A receipt that prints a subtotal
+  // has to take the adjustment back out before it adds the discount on, or the column does not
+  // add up. The subtotal was computed as total + discount, which was wrong by the adjustment.
+  const rcptSums=r=>{
+    const adj=Number(r.price_adjustment||0), sd=savedTotal(r.items||[]);
+    const items=Number(r.total)-adj;   // what the printed lines come to
+    return {adj,sd,items,subtotal:items+sd,show:sd>0||adj!==0};
   };
 
   // The long version, for Copy text and for the share sheet where no picture goes.
@@ -245,7 +259,7 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
       `${many?(n+1)+". ":""}${i.name}\n   ${Number(i.qty)} x ${Number(i.price).toLocaleString()}`
       +(lineSaved(i)>0?` (was ${Number(i.list_price).toLocaleString()})`:"")
       +`   ${(Number(i.qty)*Number(i.price)).toLocaleString()}`).join("\n");
-    const sd=savedTotal(r.items||[]);
+    const S=rcptSums(r);
     return [
       BIZ.name, BIZ.tagline, "",
       `Receipt ${r.receipt_no}`,
@@ -253,7 +267,9 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
       `Sold to: ${r.customer_name}`,
       ...(r.customer_phone?[r.customer_phone]:[]), "",
       il, "",
-      ...(sd>0?[`Subtotal: ${(Number(r.total)+sd).toLocaleString()}`,`Discount: -${sd.toLocaleString()}`]:[]),
+      ...(S.show?[`${S.sd>0?"Subtotal":"Items"}: ${S.subtotal.toLocaleString()}`]:[]),
+      ...(S.sd>0?[`Discount: -${S.sd.toLocaleString()}`]:[]),
+      ...(S.adj!==0?[`Price adjustment: ${S.adj>0?"+":"-"}${Math.abs(S.adj).toLocaleString()}`]:[]),
       `TOTAL: KSh ${Number(r.total).toLocaleString()}`,
       `Paid by: ${r.payment_method}${r.mpesa_code?" "+r.mpesa_code:""}`,
       ...(r.payment_type==="instalment"
@@ -290,11 +306,11 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
   const makeReceiptCanvas=()=>{
     const r=receipt, S=2, W=376, PAD=18;
     const items=r.items||[], many=items.length>1;
-    const sd=savedTotal(items), cr=Number(r.credit_applied||0);
+    const SUM=rcptSums(r), sd=SUM.sd, cr=Number(r.credit_applied||0);
     const instal=r.payment_type==="instalment";
     const trail=instal?payTrail:[];
     const H = 150 + (logoRef.current?62:0) + 54 + 46
-            + items.length*44 + (sd?42:0) + (cr?20:0) + 60 + 34
+            + items.length*44 + (SUM.show?21:0) + (sd?21:0) + (SUM.adj!==0?21:0) + (cr?20:0) + 60 + 34
             + (r.notes?20:0) + (instal?64:0) + (trail.length?(34+trail.length*19+24):0)
             + (Number(r.store_credit_note)>0?52:0) + 52;
     const c=document.createElement("canvas");
@@ -349,8 +365,10 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
     });
 
     y+=4;
-    if(sd){ y+=14; L_("Subtotal",PAD,y,"#555","400",13); R_(money(Number(r.total)+sd),W-PAD,y,"#555","400",13);
-            y+=17; L_("Discount",PAD,y,"#1B7F3B","600",13); R_("− "+money(sd),W-PAD,y,"#1B7F3B","600",13); }
+    if(SUM.show){ y+=14; L_(sd>0?"Subtotal":"Items",PAD,y,"#555","400",13); R_(money(SUM.subtotal),W-PAD,y,"#555","400",13); }
+    if(sd){ y+=17; L_("Discount",PAD,y,"#1B7F3B","600",13); R_("− "+money(sd),W-PAD,y,"#1B7F3B","600",13); }
+    if(SUM.adj!==0){ y+=17; const c=SUM.adj<0?"#1B7F3B":"#555";
+            L_("Price adjustment",PAD,y,c,"600",13); R_((SUM.adj>0?"+ ":"− ")+money(Math.abs(SUM.adj)),W-PAD,y,c,"600",13); }
     if(cr){ y+=17; L_("Store credit used",PAD,y,"#555","400",13); R_("− "+money(cr),W-PAD,y,"#555","400",13); }
 
     y+=14; rule(y,"#111",2); y+=24;
@@ -455,6 +473,10 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
         <div style={{marginBottom:4}}><strong style={{color:"#E8E2D4"}}>{exchSale.customer_name}</strong> · {exchSale.receipt_no}</div>
         <div>Originally: {(exchSale.items||[]).map(i=>`${i.name} x${i.qty}`).join(", ")}</div>
         <div style={{marginTop:4}}>Paid so far: <span style={{color:"#4CAF50"}}>{fmtK(Number(exchSale.amount_paid!=null?exchSale.amount_paid:exchSale.total))}</span></div>
+        {exchMode==="discount"&&<div style={{marginTop:8,paddingTop:8,borderTop:"1px solid #1A2A4A",color:"#E8A45B"}}>
+          To give a discount, lower Price and put the old figure in Was. The receipt then shows a
+          subtotal and the discount, instead of a price that looks like it was always lower.
+        </div>}
       </div>
       <div className="field"><label>New items</label>
         {exchItems.map(it=>(
@@ -463,9 +485,15 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
               <ProductSearch user={user} stockRows={stockItems} value={it.name} onChange={v=>exUp(it.id,"name",v)} onPick={p=>exSelect(it.id,p)} placeholder="Search product..."/>
               {exchItems.length>1&&<button onClick={()=>exRm(it.id)} style={{background:"none",border:"none",color:"#8A97A8",cursor:"pointer",fontSize:18}}>×</button>}
             </div>
-            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6}}>
+            {/* Was is what the price would have been. saveExchange has always passed it on as
+                list_price when it is higher than Price, and that is the only thing that puts a
+                Discount line on the receipt, but there was no field to type it into. A price
+                lowered here used to look to the customer like the price had simply always been
+                lower. */}
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6}}>
               <div><div style={{fontSize:13,color:"#A9B5C6",marginBottom:0}}>Qty</div><input type="number" value={it.qty} min={1} onChange={e=>exUp(it.id,"qty",e.target.value)} style={{width:"100%",background:"transparent",border:"none",borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"9px 2px",color:"#E8E2D4",fontSize:15,textAlign:"center"}}/></div>
               <div><div style={{fontSize:13,color:"#A9B5C6",marginBottom:0}}>Price (KSh)</div><input type="number" value={it.price} onChange={e=>exUp(it.id,"price",e.target.value)} placeholder="0" style={{width:"100%",background:"transparent",border:"none",borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"9px 2px",color:"#FFFFFF",fontSize:15}}/></div>
+              <div><div style={{fontSize:13,color:"#A9B5C6",marginBottom:0}}>Was</div><input type="number" value={it.quote||""} onChange={e=>exUp(it.id,"quote",e.target.value)} placeholder="optional" style={{width:"100%",background:"transparent",border:"none",borderBottom:"1px solid #5B73A3",borderRadius:0,padding:"9px 2px",color:"#8899AA",fontSize:15}}/></div>
             </div>
           </div>
         ))}
@@ -528,10 +556,12 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
               <div className="rcpt-amt">{(Number(i.qty)*Number(i.price)).toLocaleString()}</div>
             </div>))}
         </div>
-        {savedTotal(receipt.items)>0&&<>
-          <div className="rcpt-sum"><span>Subtotal</span><span>{(Number(receipt.total)+savedTotal(receipt.items)).toLocaleString()}</span></div>
-          <div className="rcpt-sum disc"><span>Discount</span><span>&minus; {savedTotal(receipt.items).toLocaleString()}</span></div>
-        </>}
+        {(()=>{ const S=rcptSums(receipt); if(!S.show) return null; return <>
+          <div className="rcpt-sum"><span>{S.sd>0?"Subtotal":"Items"}</span><span>{S.subtotal.toLocaleString()}</span></div>
+          {S.sd>0&&<div className="rcpt-sum disc"><span>Discount</span><span>&minus; {S.sd.toLocaleString()}</span></div>}
+          {S.adj!==0&&<div className={`rcpt-sum${S.adj<0?" disc":""}`}><span>Price adjustment</span>
+            <span>{S.adj>0?"+ ":"\u2212 "}{Math.abs(S.adj).toLocaleString()}</span></div>}
+        </>; })()}
         {Number(receipt.credit_applied)>0&&<div className="rcpt-sum"><span>Store credit used</span><span>&minus; {Number(receipt.credit_applied).toLocaleString()}</span></div>}
         <div className="rcpt-tot"><span className="k">TOTAL</span><span className="v">KSh {Number(receipt.total).toLocaleString()}</span></div>
         <div className="rcpt-pay"><span>Paid by</span><b>{receipt.payment_method}{receipt.mpesa_code?" · "+receipt.mpesa_code:""}
@@ -543,8 +573,6 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
             <div className="rcpt-hist"><h4>PAYMENTS RECEIVED</h4>
               {payTrail.map((p,i)=>(
                 <div key={i} className="rcpt-hl"><span>{niceDate(p.date)} · {p.payment_method}</span><span>{Number(p.amount).toLocaleString()}</span></div>))}
-              {Number(receipt.price_adjustment)!==0&&receipt.price_adjustment!=null&&
-                <div className="rcpt-hl"><span>Price adjustment</span><span>{Number(receipt.price_adjustment)>0?"+":""}{Number(receipt.price_adjustment).toLocaleString()}</span></div>}
               <div className="rcpt-hl" style={{fontWeight:700,color:"#111",borderTop:"1px solid #e6e6e6",marginTop:4,paddingTop:5}}>
                 <span>Paid so far</span><span>{payTrail.reduce((s,p)=>s+Number(p.amount),0).toLocaleString()}</span></div>
             </div>)}
@@ -606,7 +634,7 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
                 const saleRow=(s)=>(
                   <div key={s.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:"1px solid #101B36",opacity:s.voided?0.45:1}}>
                     <div style={{flex:1}}><div style={{fontSize:15,fontWeight:500,textDecoration:s.voided?"line-through":"none"}}>{s.customer_name}</div><div style={{fontSize:13,color:"#8A97A8"}}>{s.receipt_no} · {initials(s.served_by)} · {s.payment_method}{s.voided?` · VOID: ${s.void_reason}`:""}</div></div>
-                    <div style={{textAlign:"right",marginLeft:8}}><div style={{fontSize:15,fontWeight:600,color:s.voided?"#556677":"#F5C000"}}>{fmtK(Number(s.total))}</div><div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:2}}>{!s.voided&&<button onClick={()=>{setReceipt(s);setShowHistory(false);}} style={{background:"none",border:"none",color:"#AEB9C7",fontSize:13,cursor:"pointer",padding:0}}>Receipt</button>}{!s.voided&&can(user,"users")&&canModify(s)&&<button onClick={()=>startExchange(s)} style={{background:"none",border:"none",color:"#E8A45B",fontSize:13,cursor:"pointer",padding:0}}>{Number(s.balance_due||0)>0?"Edit":"Exchange"}</button>}{!s.voided&&can(user,"void")&&(withinWindow(s.created_at)?<button onClick={()=>setVoidSale(s)} style={{background:"none",border:"none",color:"#E85B5B",fontSize:13,cursor:"pointer",padding:0}}>Void</button>:<span style={{fontSize:12,color:"#8A97A8"}}>🔒</span>)}</div></div>
+                    <div style={{textAlign:"right",marginLeft:8}}><div style={{fontSize:15,fontWeight:600,color:s.voided?"#556677":"#F5C000"}}>{fmtK(Number(s.total))}</div><div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:2}}>{!s.voided&&<button onClick={()=>{setReceipt(s);setShowHistory(false);}} style={{background:"none",border:"none",color:"#AEB9C7",fontSize:13,cursor:"pointer",padding:0}}>Receipt</button>}{!s.voided&&can(user,"edit")&&canModify(s)&&<button onClick={()=>startExchange(s)} style={{background:"none",border:"none",color:"#E8A45B",fontSize:13,cursor:"pointer",padding:0}}>{Number(s.balance_due||0)>0?"Edit":"Exchange"}</button>}{!s.voided&&can(user,"void")&&(withinWindow(s.created_at)?<button onClick={()=>setVoidSale(s)} style={{background:"none",border:"none",color:"#E85B5B",fontSize:13,cursor:"pointer",padding:0}}>Void</button>:<span style={{fontSize:12,color:"#8A97A8"}}>🔒</span>)}</div></div>
                   </div>
                 );
                 const dayTotal=arr=>arr.filter(s=>!s.voided).reduce((n,s)=>n+Number(s.total),0);
@@ -708,16 +736,17 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
                       ))}
                     </div>
                   )}
-                  {(()=>{ const adj=Number(addPayAdj||0); const effTotal=Number(addPaySale.total)+adj; const effBal=Math.max(0,effTotal-Number(addPaySale.amount_paid||0)); return (
-                  <div style={{fontSize:14,color:"#8899AA",marginBottom:10}}>Total {fmtK(effTotal)}{adj!==0?` (adj ${adj>0?"+":""}${adj})`:""} · Paid {fmtK(Number(addPaySale.amount_paid||0))} · <span style={{color:"#E8A45B",fontWeight:600}}>Balance {fmtK(effBal)}</span></div>
-                  );})()}
-                  <div className="field"><label>Amount received now (KSh)</label><input type="number" value={addPayAmt} onChange={e=>setAddPayAmt(e.target.value)} placeholder="0"/><button onClick={()=>{const adj=Number(addPayAdj||0);const effBal=Math.max(0,Number(addPaySale.total)+adj-Number(addPaySale.amount_paid||0));setAddPayAmt(String(effBal));}} style={{marginTop:6,background:"none",border:"1px solid #1A2A4A",borderRadius:5,color:"#8899AA",fontSize:13,padding:"5px 10px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Pay full balance</button></div>
-                  {!can(user,"adjust")?null:!showAdj?<button onClick={()=>setShowAdj(true)} style={{background:"none",border:"1px dashed #24365C",borderRadius:6,color:"#8A97A8",fontSize:14,padding:"7px 12px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif",marginBottom:12,width:"100%"}}>+ Price adjustment</button>:(
-                    <div className="field" style={{background:"rgba(232,164,91,0.06)",border:"1px solid rgba(232,164,91,0.25)",borderRadius:8,padding:10}}>
-                      <label>Price adjustment (KSh)</label>
-                      <input type="number" value={addPayAdj} onChange={e=>setAddPayAdj(e.target.value)} placeholder="e.g. -100"/>
-                    </div>
-                  )}
+                  <div style={{fontSize:14,color:"#8899AA",marginBottom:10}}>Total {fmtK(Number(addPaySale.total))} · Paid {fmtK(Number(addPaySale.amount_paid||0))} · <span style={{color:"#E8A45B",fontWeight:600}}>Balance {fmtK(Number(addPaySale.balance_due))}</span></div>
+                  {/* A customer who changes their mind is standing here, not in Sales history.
+                      Both of these open the same editor, which puts goods back on the shelf,
+                      prices the new ones and works out the balance or the store credit. */}
+                  {can(user,"edit")&&canModify(addPaySale)&&(
+                    <div style={{display:"flex",gap:8,marginBottom:12}}>
+                      <button className="btn-g" onClick={()=>startExchange(addPaySale,"items")} style={{flex:1,fontSize:14,padding:"8px 10px"}}>Change items</button>
+                      <button className="btn-g" onClick={()=>startExchange(addPaySale,"discount")} style={{flex:1,fontSize:14,padding:"8px 10px"}}>Give discount</button>
+                    </div>)}
+                  <div style={{fontSize:12,color:"#8899AA",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:8}}>Record payment</div>
+                  <div className="field"><label>Amount received now (KSh)</label><input type="number" value={addPayAmt} onChange={e=>setAddPayAmt(e.target.value)} placeholder="0"/><button onClick={()=>setAddPayAmt(String(Number(addPaySale.balance_due)))} style={{marginTop:6,background:"none",border:"1px solid #1A2A4A",borderRadius:5,color:"#8899AA",fontSize:13,padding:"5px 10px",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Pay full balance</button></div>
                   <div className="field"><label>Method</label><div className="tog"><button className={`tog-btn${addPayMethod==="mpesa"?" on":""}`} onClick={()=>setAddPayMethod("mpesa")}>M-Pesa</button><button className={`tog-btn${addPayMethod==="cash"?" on":""}`} onClick={()=>setAddPayMethod("cash")}>Cash</button></div></div>
                   {addPayMethod==="mpesa"&&<div className="field"><label>M-Pesa code</label><input required value={addPayCode} onChange={e=>setAddPayCode(e.target.value.toUpperCase())} placeholder="e.g. QJK7X8Y9Z0" style={{fontFamily:"monospace"}}/></div>}
                   <div className="field"><label>Recorded by</label><div className="tog">{STAFF.map(s=><button key={s} className={`tog-btn${addPayStaff===s?" on":""}`} onClick={()=>setAddPayStaff(s)}>{s.split(" ")[0]}</button>)}</div></div>
@@ -727,7 +756,7 @@ export const SaleTab = forwardRef(function SaleTab({user,onMoney,onLayer},ref){
               ):pendingSales.map(s=>(
                 <div key={s.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:"1px solid #1A2A4A"}}>
                   <div><div style={{fontSize:15,fontWeight:500}}>{s.customer_name}</div><div style={{fontSize:13,color:"#8899AA"}}>{s.receipt_no} · Total {fmtK(Number(s.total))} · Paid {fmtK(Number(s.amount_paid||0))}</div></div>
-                  <div style={{textAlign:"right"}}><div style={{color:"#E8A45B",fontSize:15,fontWeight:600}}>{fmtK(Number(s.balance_due))}</div><button className="btn-g" onClick={()=>setAddPaySale(s)} style={{fontSize:13,padding:"4px 10px",marginTop:4}}>Add payment</button></div>
+                  <div style={{textAlign:"right"}}><div style={{color:"#E8A45B",fontSize:15,fontWeight:600}}>{fmtK(Number(s.balance_due))}</div><button className="btn-g" onClick={()=>setAddPaySale(s)} style={{fontSize:13,padding:"4px 10px",marginTop:4}}>Open</button></div>
                 </div>
               ))}
             </div>
